@@ -546,12 +546,22 @@ sudo ./nr-uesoftmodem --do-ra
 
 SDAP is enabled by default. To disable SDAP, include `--gNBs.[0].enable_sdap 0` to the binary's arguments.
 
-The DRB creation is dependent on the 5QI. 
-If the 5QI corresponds to a GBR Flow it assigns a dedicated data radio bearer.
-The Non-GBR flows use a shared data radio bearer.
+DRB assignment follows a QoS-aware multiplexing strategy based on 5QI values:
 
-To hardcode the DRBs for testing purposes, simply add `--gNBs.[0].drbs x` to the binary's arguements, where `x` is the number of DRBs, along with SDAP.
-The hardcoded DRBs will be treated like GBR Flows. Due to code limitations at this point the max. number of DRBs is 4. 
+- Dedicated DRBs (1 QoS flow per DRB):
+  - Delay-critical GBR flows (5QI 82-90)
+  - High-priority and low-PER services (5QI 4, 6, 7, 8, 9, 10, 70, 80, 71-73)
+
+- Multiplexed DRBs (multiple QoS flows per DRB):
+  - Regular GBR flows: up to 2 flows per DRB
+  - Non-GBR flows: up to 5 flows per DRB
+  - Aggregate cap: maximum 5 flows per DRB total
+
+The RRC layer automatically assigns QoS flows to appropriate DRBs based on their 5QI characteristics,
+reusing existing DRBs when multiplexing limits allow, or creating new DRBs when needed.
+
+For more details on QoS flows handling and DRB assignment, see the [QoS Flows Handling](../E1AP/e1ap_procedures.md#qos-flows-handling)
+section in the E1AP documentation.
 
 ### IF setup with OAI
 
