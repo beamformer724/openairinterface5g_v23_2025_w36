@@ -224,6 +224,7 @@ typedef struct nr_mac_config_s {
   // BWP information
   int num_additional_bwps;
   int first_active_bwp;
+  int min_bwp_size;
   nr_bwp_config_t bwp_config[4];
   /// beamforming weight matrix size
   int nb_bfw[2];

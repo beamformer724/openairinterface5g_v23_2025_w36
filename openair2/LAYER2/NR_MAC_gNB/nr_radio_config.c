@@ -1368,13 +1368,13 @@ static void set_SR_periodandoffset(NR_SchedulingRequestResourceConfig_t *srResou
   }
 }
 
-static void scheduling_request_config(NR_PUCCH_Config_t *pucch_Config, int num_pucch, int uid, int scs)
+static void scheduling_request_config(NR_PUCCH_Config_t *pucch_Config, int num_pucch, int min_pucch, int uid, int scs)
 {
   pucch_Config->schedulingRequestResourceToAddModList = calloc(1, sizeof(*pucch_Config->schedulingRequestResourceToAddModList));
   NR_SchedulingRequestResourceConfig_t *schedulingRequestResourceConfig = calloc(1, sizeof(*schedulingRequestResourceConfig));
   schedulingRequestResourceConfig->schedulingRequestResourceId = 1;
   schedulingRequestResourceConfig->schedulingRequestID = 0;
-  set_SR_periodandoffset(schedulingRequestResourceConfig, num_pucch, uid, scs);
+  set_SR_periodandoffset(schedulingRequestResourceConfig, min_pucch, uid, scs);
   schedulingRequestResourceConfig->resource = calloc(1,sizeof(*schedulingRequestResourceConfig->resource));
   *schedulingRequestResourceConfig->resource = set_pucch_resource_index(pucch_Config, 0, uid % num_pucch);
   asn1cSeqAdd(&pucch_Config->schedulingRequestResourceToAddModList->list,schedulingRequestResourceConfig);
@@ -1845,6 +1845,7 @@ static NR_BWP_Downlink_t *config_downlinkBWP(const NR_ServingCellConfigCommon_t 
 static NR_PUCCH_Config_t *config_pucch(const NR_UE_NR_Capability_t *uecap,
                                        int bwp_start,
                                        int bwp_size,
+                                       int min_bwp,
                                        int id,
                                        const nr_pdsch_AntennaPorts_t *ap,
                                        int scs)
@@ -1867,8 +1868,11 @@ static NR_PUCCH_Config_t *config_pucch(const NR_UE_NR_Capability_t *uecap,
   for (int i = 0; i < num_pucch; i++)
     config_pucch_resset1(pucch_Config, pucchresset1, i + pucch_start_idx, ap, uecap);
   asn1cSeqAdd(&pucch_Config->resourceSetToAddModList->list, pucchresset1);
-
-  scheduling_request_config(pucch_Config, num_pucch, id, scs);
+  int min_num_pucch = num_pucch;
+  // to have a constant periodicity of CSI report among all BWPs we need to set it according to the smallest configured BWP
+  if (min_bwp != 0 && min_bwp < bwp_size)
+    min_num_pucch = min(MAX_PUCCH_PER_SET, min_bwp / pucch2_size);
+  scheduling_request_config(pucch_Config, num_pucch, min_num_pucch, id, scs);
   return pucch_Config;
 }
 
@@ -1915,6 +1919,7 @@ static NR_BWP_Uplink_t *config_uplinkBWP(bool is_SA,
   NR_PUCCH_Config_t *pucch_Config = config_pucch(uecap,
                                                  bwp_start,
                                                  bwp_size,
+                                                 configuration->min_bwp_size,
                                                  uid,
                                                  &configuration->pdsch_AntennaPorts,
                                                  ubwp->bwp_Common->genericParameters.subcarrierSpacing);
@@ -1952,9 +1957,10 @@ static void set_csi_meas_periodicity(const NR_ServingCellConfigCommon_t *scc,
                                      NR_CSI_ReportConfig_t *csirep,
                                      int uid,
                                      int num_pucch,
+                                     int min_num_pucch,
                                      bool is_rsrp)
 {
-  const int ideal_period = set_ideal_period(true) / num_pucch;
+  const int ideal_period = set_ideal_period(true) / min_num_pucch;
   const int pucch_idx = uid / num_pucch;
   const int idx = (pucch_idx * 2) + is_rsrp;
   frame_structure_t *fs = &RC.nrmac[0]->frame_structure;
@@ -2109,6 +2115,7 @@ static void config_csi_meas_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
                                    const int max_layers,
                                    int rep_id,
                                    int uid,
+                                   int min_num_pucch,
                                    int num_pucch)
 {
   int resource_id = -1;
@@ -2138,7 +2145,7 @@ static void config_csi_meas_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
   csirep->nzp_CSI_RS_ResourcesForInterference = NULL;
   csirep->reportConfigType.present = NR_CSI_ReportConfig__reportConfigType_PR_periodic;
   csirep->reportConfigType.choice.periodic = calloc(1, sizeof(*csirep->reportConfigType.choice.periodic));
-  set_csi_meas_periodicity(servingcellconfigcommon, csirep, uid, num_pucch, false);
+  set_csi_meas_periodicity(servingcellconfigcommon, csirep, uid, num_pucch, min_num_pucch, false);
   asn1cSeqAdd(&csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list, pucchcsires);
   csirep->reportQuantity.present = NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_PMI_CQI;
   csirep->reportQuantity.choice.cri_RI_PMI_CQI = (NULL_t)0;
@@ -2205,6 +2212,7 @@ static void config_rsrp_meas_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
                                     int rep_id,
                                     int uid,
                                     int num_pucch,
+                                    int min_num_pucch,
                                     uint64_t ssb_bitmap)
 {
   int resource_id = -1;
@@ -2233,7 +2241,7 @@ static void config_rsrp_meas_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
   csirep->nzp_CSI_RS_ResourcesForInterference = NULL;
   csirep->reportConfigType.present = NR_CSI_ReportConfig__reportConfigType_PR_periodic;
   csirep->reportConfigType.choice.periodic = calloc(1, sizeof(*csirep->reportConfigType.choice.periodic));
-  set_csi_meas_periodicity(servingcellconfigcommon, csirep, uid, num_pucch, true);
+  set_csi_meas_periodicity(servingcellconfigcommon, csirep, uid, num_pucch, min_num_pucch, true);
   asn1cSeqAdd(&csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list, pucchcsires);
   if (configuration->report_type == SSB_SINR) {
     csirep->reportQuantity.present = NR_CSI_ReportConfig__reportQuantity_PR_none;
@@ -3360,6 +3368,7 @@ static NR_BWP_UplinkDedicated_t *configure_initial_ul_bwp(const NR_ServingCellCo
   NR_PUCCH_Config_t *pucch_Config = config_pucch(NULL,
                                                  bwp_start,
                                                  bwp_size,
+                                                 configuration->min_bwp_size,
                                                  id,
                                                  &configuration->pdsch_AntennaPorts,
                                                  genericParameters->subcarrierSpacing);
@@ -3483,6 +3492,10 @@ static NR_CSI_MeasConfig_t *get_csiMeasConfig(const NR_ServingCellConfig_t *conf
   asn1cSeqAdd(&csi_MeasConfig->csi_ResourceConfigToAddModList->list, csires1);
   int pucch2_size = get_pucch2_size(pdsch_AntennaPorts);
   int num_pucch = min(MAX_PUCCH_PER_SET, curr_bwp / pucch2_size);
+  int min_num_pucch = num_pucch;
+  // to have a constant periodicity of CSI report among all BWPs we need to set it according to the smallest configured BWP
+  if (configuration->min_bwp_size != 0 && configuration->min_bwp_size < curr_bwp)
+    min_num_pucch = min(MAX_PUCCH_PER_SET, configuration->min_bwp_size / pucch2_size);
   int pucch_Resource = set_pucch_resource_index(pucch_Config, 1, uid % num_pucch);
   if (configuration->do_CSIRS) {
     NR_CSI_ResourceConfig_t *csires0 = calloc(1, sizeof(*csires0));
@@ -3524,6 +3537,7 @@ static NR_CSI_MeasConfig_t *get_csiMeasConfig(const NR_ServingCellConfig_t *conf
                            *configDedicated->pdsch_ServingCellConfig->choice.setup->ext1->maxMIMO_Layers,
                            bwp_id,
                            uid,
+                           min_num_pucch,
                            num_pucch);
   }
   NR_PUCCH_CSI_Resource_t *pucchrsrp = calloc(1, sizeof(*pucchrsrp));
@@ -3537,6 +3551,7 @@ static NR_CSI_MeasConfig_t *get_csiMeasConfig(const NR_ServingCellConfig_t *conf
                           bwp_id + 10,
                           uid,
                           num_pucch,
+                          min_num_pucch,
                           bitmap);
   return csi_MeasConfig;
 }
