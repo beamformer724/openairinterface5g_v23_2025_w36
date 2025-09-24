@@ -1237,8 +1237,9 @@ static void config_pucch_resset1(NR_PUCCH_Config_t *pucch_Config,
                                  const nr_pdsch_AntennaPorts_t *ap,
                                  const NR_UE_NR_Capability_t *uecap)
 {
+  int maxNrofPUCCH_Resources = 128;
   NR_PUCCH_ResourceId_t *pucchressetid = calloc(1, sizeof(*pucchressetid));
-  *pucchressetid = MAX_PUCCH_PER_SET + id;
+  *pucchressetid = (maxNrofPUCCH_Resources / 2) + id;
   asn1cSeqAdd(&pucchresset->resourceList.list, pucchressetid);
 
   if(uecap) {
@@ -1366,6 +1367,16 @@ static void set_SR_periodandoffset(NR_SchedulingRequestResourceConfig_t *srResou
     periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl640;
     periodicityAndOffset->choice.sl640 = sr_slot;
   }
+}
+
+static int get_pucch_start_idx(int bwp_start, int pucch2_size)
+{
+  return bwp_start / pucch2_size + (bwp_start % pucch2_size > 0);
+}
+
+static int get_num_pucch(int bwp_size, int pucch2_size)
+{
+  return min(MAX_PUCCH_PER_SET, bwp_size / pucch2_size);
 }
 
 static void scheduling_request_config(NR_PUCCH_Config_t *pucch_Config, int num_pucch, int min_pucch, int uid, int scs)
@@ -1856,8 +1867,8 @@ static NR_PUCCH_Config_t *config_pucch(const NR_UE_NR_Capability_t *uecap,
   pucch_Config->resourceToAddModList = calloc(1, sizeof(*pucch_Config->resourceToAddModList));
   pucch_Config->resourceToReleaseList = NULL;
   int pucch2_size = get_pucch2_size(ap->N1 * ap->N2 * ap->XP);
-  int pucch_start_idx = bwp_start / pucch2_size + (bwp_start % pucch2_size > 0);
-  int num_pucch = min(MAX_PUCCH_PER_SET, bwp_size / pucch2_size);
+  int pucch_start_idx =  get_pucch_start_idx(bwp_start, pucch2_size);
+  int num_pucch = get_num_pucch(bwp_size, pucch2_size);
   NR_PUCCH_ResourceSet_t *pucchresset0 = calloc(1, sizeof(*pucchresset0));
   pucchresset0->pucch_ResourceSetId = 0;
   for (int i = 0; i < num_pucch; i++)
@@ -1871,7 +1882,7 @@ static NR_PUCCH_Config_t *config_pucch(const NR_UE_NR_Capability_t *uecap,
   int min_num_pucch = num_pucch;
   // to have a constant periodicity of CSI report among all BWPs we need to set it according to the smallest configured BWP
   if (min_bwp != 0 && min_bwp < bwp_size)
-    min_num_pucch = min(MAX_PUCCH_PER_SET, min_bwp / pucch2_size);
+    min_num_pucch = get_num_pucch(min_bwp, pucch2_size);
   scheduling_request_config(pucch_Config, num_pucch, min_num_pucch, id, scs);
   return pucch_Config;
 }
@@ -3491,11 +3502,11 @@ static NR_CSI_MeasConfig_t *get_csiMeasConfig(const NR_ServingCellConfig_t *conf
   csires1->resourceType = NR_CSI_ResourceConfig__resourceType_periodic;
   asn1cSeqAdd(&csi_MeasConfig->csi_ResourceConfigToAddModList->list, csires1);
   int pucch2_size = get_pucch2_size(pdsch_AntennaPorts);
-  int num_pucch = min(MAX_PUCCH_PER_SET, curr_bwp / pucch2_size);
+  int num_pucch = get_num_pucch(curr_bwp, pucch2_size);
   int min_num_pucch = num_pucch;
   // to have a constant periodicity of CSI report among all BWPs we need to set it according to the smallest configured BWP
   if (configuration->min_bwp_size != 0 && configuration->min_bwp_size < curr_bwp)
-    min_num_pucch = min(MAX_PUCCH_PER_SET, configuration->min_bwp_size / pucch2_size);
+    min_num_pucch = get_num_pucch(configuration->min_bwp_size, pucch2_size);
   int pucch_Resource = set_pucch_resource_index(pucch_Config, 1, uid % num_pucch);
   if (configuration->do_CSIRS) {
     NR_CSI_ResourceConfig_t *csires0 = calloc(1, sizeof(*csires0));
@@ -3782,7 +3793,7 @@ static bool verify_radio_configuration(int uid, const NR_ServingCellConfigCommon
   const nr_pdsch_AntennaPorts_t *ap = &configuration->pdsch_AntennaPorts;
   int pucch2_size = get_pucch2_size(ap->N1 * ap->N2 * ap->XP);
   int curr_bwp = NRRIV2BW(scc->downlinkConfigCommon->initialDownlinkBWP->genericParameters.locationAndBandwidth, MAX_BWP_SIZE);
-  int num_pucch = min(MAX_PUCCH_PER_SET, curr_bwp / pucch2_size);
+  int num_pucch = get_num_pucch(curr_bwp, pucch2_size);
   const int pucch_idx = uid / num_pucch;
   const int idx = (pucch_idx * 2) + 1;
   int offset = get_ul_slot_offset(fs, idx, true);
