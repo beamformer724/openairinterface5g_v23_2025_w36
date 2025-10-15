@@ -307,7 +307,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
         } break;
     }
   }
- 
+
   if (num_pdsch > 0) {
     LOG_D(PHY, "PDSCH generation started (%d) in frame %d.%d\n", num_pdsch, frame, slot);
     nr_generate_pdsch(gNB, num_pdsch, gNB->dlsch, frame, slot);
@@ -909,14 +909,21 @@ void nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
 
         signal_power_avg += signal_power;
 
-        T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
-          T_INT(gNB->Mod_id),
-          T_INT(srs_pdu->rnti),
-          T_INT(frame_rx),
-          T_INT(slot_rx),
-          T_INT(ant_rx_ind),
-          T_INT(p_ind),
-          T_BUFFER(srs_estimated_channel_freq[ant_rx_ind][p_ind], N_symb_SRS * ofdm_symbol_size * sizeof(c16_t)));
+        if (T_stdout == 0 || T_stdout == 2) {
+          c16_t srs_freq[ofdm_symbol_size];
+          memset(srs_freq, 0, ofdm_symbol_size * sizeof(c16_t));
+          int len1 = ofdm_symbol_size - frame_parms->first_carrier_offset;
+          int len2 = ofdm_symbol_size - len1;
+          memcpy(srs_freq, &srs_estimated_channel_freq[ant_rx_ind][p_ind][frame_parms->first_carrier_offset], len1 * sizeof(c16_t));
+          memcpy(&srs_freq[len1], srs_estimated_channel_freq[ant_rx_ind][p_ind], len2 * sizeof(c16_t));
+          T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
+            T_INT(0),
+            T_INT(srs_pdu->rnti),
+            T_INT(frame_rx),
+            T_INT(0),
+            T_INT(0),
+            T_BUFFER(srs_freq, ofdm_symbol_size * sizeof(int32_t)));
+        }
 
         T(T_GNB_PHY_UL_TIME_CHANNEL_ESTIMATE,
           T_INT(gNB->Mod_id),
