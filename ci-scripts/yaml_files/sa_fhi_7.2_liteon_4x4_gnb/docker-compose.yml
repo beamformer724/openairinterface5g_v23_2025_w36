@@ -1,6 +1,6 @@
 services:
     oai-du:
-        image: ${REGISTRY:-oaisoftwarealliance}/oai-gnb-fhi72-t2:${TAG:-develop}
+        image: ${REGISTRY-oaisoftwarealliance/}oai-gnb-fhi72-t2:${TAG:-develop}
         cap_add:
             - IPC_LOCK
             - SYS_NICE
