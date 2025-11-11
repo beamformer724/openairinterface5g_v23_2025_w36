@@ -6,5 +6,9 @@ add_test(NAME test_seq_arr COMMAND test_seq_arr) # no options required
 add_executable(test_hashtable test_hashtable.cpp)
 add_dependencies(tests test_hashtable)
 target_link_libraries(test_hashtable PRIVATE ds GTest::gtest)
-add_test(NAME test_hashtable
-  COMMAND ./test_hashtable)
+add_test(NAME test_hashtable COMMAND ./test_hashtable)
+
+add_executable(test_ring_buf test_ring_buf.cpp)
+target_link_libraries(test_ring_buf ds GTest::gtest)
+add_dependencies(tests test_ring_buf)
+add_test(NAME test_ring_buf COMMAND test_ring_buf)
