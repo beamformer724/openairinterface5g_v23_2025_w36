@@ -646,6 +646,24 @@ static void update_rb_mask_pucch(uint32_t (*rb_mask_ul)[9], const PHY_VARS_gNB *
   }
 }
 
+static void update_rb_mask_pusch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pusch_pdu_t *pusch_pdu)
+{
+  bool is_tdd = gNB->frame_parms.frame_type == TDD;
+  nfapi_nr_max_num_of_symbol_per_slot_t *syms =
+      is_tdd ? gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot].max_num_of_symbol_per_slot_list : NULL;
+
+  uint8_t symbol_start = pusch_pdu->start_symbol_index;
+  uint8_t symbol_end = symbol_start + pusch_pdu->nr_of_symbols;
+  for (int symbol = symbol_start; symbol < symbol_end; symbol++) {
+    if (!is_tdd || syms[symbol].slot_config.value == 1) {
+      for (int rb = 0; rb < pusch_pdu->rb_size; rb++) {
+        uint32_t rb2 = rb + pusch_pdu->rb_start + pusch_pdu->bwp_start;
+        rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
+      }
+    }
+  }
+}
+
 typedef struct {
   uint32_t (*rb_mask_ul)[9];
   PHY_VARS_gNB *gNB;
@@ -691,17 +709,7 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
     AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
     if (!(ulsch->active && ulsch->frame == frame_rx && ulsch->slot == slot_rx && !ulsch->handled))
       continue;
-    uint8_t symbol_start = ulsch_harq->ulsch_pdu.start_symbol_index;
-    uint8_t symbol_end = symbol_start + ulsch_harq->ulsch_pdu.nr_of_symbols;
-    for (int symbol = symbol_start; symbol < symbol_end; symbol++) {
-      if (gNB->frame_parms.frame_type == FDD || (gNB->frame_parms.frame_type == TDD && slot_conf[symbol].slot_config.value == 1)) {
-        LOG_D(PHY, "symbol %d Filling rb_mask_ul rb_size %d\n", symbol, ulsch_harq->ulsch_pdu.rb_size);
-        for (int rb = 0; rb < ulsch_harq->ulsch_pdu.rb_size; rb++) {
-          int rb2 = rb + ulsch_harq->ulsch_pdu.rb_start + ulsch_harq->ulsch_pdu.bwp_start;
-          rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
-        }
-      }
-    }
+    update_rb_mask_pusch(rb_mask_ul, gNB, slot_rx, &ulsch_harq->ulsch_pdu);
   }
 
   for (int i = 0; i < gNB->max_nb_srs; i++) {
