@@ -627,6 +627,24 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
   }
 }
 
+static void update_rb_mask_pucch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pucch_pdu_t *pucch_pdu)
+{
+  bool is_tdd = gNB->frame_parms.frame_type == TDD;
+  nfapi_nr_max_num_of_symbol_per_slot_t *syms =
+       is_tdd ? gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot].max_num_of_symbol_per_slot_list : NULL;
+  for (int symbol = pucch_pdu->start_symbol_index; symbol < (pucch_pdu->start_symbol_index + pucch_pdu->nr_of_symbols); symbol++) {
+    if (!is_tdd || syms[symbol].slot_config.value == 1) {
+      int start = (symbol < pucch_pdu->start_symbol_index + (pucch_pdu->nr_of_symbols >> 1)) || (pucch_pdu->freq_hop_flag == 0)
+                     ? pucch_pdu->prb_start
+                     : pucch_pdu->second_hop_prb;
+      for (int rb = 0; rb < pucch_pdu->prb_size; rb++) {
+        uint32_t rb2 = rb + pucch_pdu->bwp_start + start;
+        rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
+      }
+    }
+  }
+}
+
 // Function to fill UL RB mask to be used for N0 measurements
 static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
                             int frame_rx,
@@ -650,27 +668,7 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
     const NR_gNB_PUCCH_t *pucch = gNB->pucch + i;
     if (!(pucch && pucch->active && pucch->frame == frame_rx && pucch->slot == slot_rx))
       continue;
-    const nfapi_nr_pucch_pdu_t *pucch_pdu = &pucch->pucch_pdu;
-    const int start = pucch_pdu->start_symbol_index;
-    LOG_D(PHY,
-          "%d.%d pucch %d : start_symbol %d, nb_symbols %d, prb_size %d\n",
-          frame_rx,
-          slot_rx,
-          i,
-          start,
-          pucch_pdu->nr_of_symbols,
-          pucch_pdu->prb_size);
-    for (int symbol = start; symbol < (start + pucch_pdu->nr_of_symbols); symbol++) {
-      if (gNB->frame_parms.frame_type == FDD || (gNB->frame_parms.frame_type == TDD && slot_conf[symbol].slot_config.value == 1)) {
-        for (int rb = 0; rb < pucch_pdu->prb_size; rb++) {
-          int rb2 =
-              rb + pucch_pdu->bwp_start
-              + ((symbol < start + (pucch_pdu->nr_of_symbols >> 1)) || (pucch_pdu->freq_hop_flag == 0) ? pucch_pdu->prb_start
-                                                                                                       : pucch_pdu->second_hop_prb);
-          rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
-        }
-      }
-    }
+    update_rb_mask_pucch(rb_mask_ul, gNB, slot_rx, &pucch->pucch_pdu);
   }
 
   for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
