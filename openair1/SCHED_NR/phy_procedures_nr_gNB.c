@@ -19,6 +19,7 @@
  *      contact@openairinterface.org
  */
 
+#include "common/utils/fsn.h"
 #include "PHY/defs_gNB.h"
 #include "sched_nr.h"
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
@@ -627,7 +628,7 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
   }
 }
 
-static void update_rb_mask_pucch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pucch_pdu_t *pucch_pdu)
+static void update_rb_mask_pucch(uint32_t (*rb_mask_ul)[9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pucch_pdu_t *pucch_pdu)
 {
   bool is_tdd = gNB->frame_parms.frame_type == TDD;
   nfapi_nr_max_num_of_symbol_per_slot_t *syms =
@@ -643,6 +644,23 @@ static void update_rb_mask_pucch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB 
       }
     }
   }
+}
+
+typedef struct {
+  uint32_t (*rb_mask_ul)[9];
+  PHY_VARS_gNB *gNB;
+  int frame;
+  int slot;
+} pucch_rb_mask_iter_data_t;
+bool pucch_rb_mask_helper(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  pucch_rb_mask_iter_data_t *d = user;
+  if (pucch->frame != d->frame || pucch->slot != d->slot)
+    return false;
+
+  update_rb_mask_pucch(d->rb_mask_ul, d->gNB, d->slot, &pucch->pucch_pdu);
+  return true; /* check next */
 }
 
 // Function to fill UL RB mask to be used for N0 measurements
@@ -664,12 +682,8 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
     }
   }
 
-  for (int i = 0; i < gNB->max_nb_pucch; i++){
-    const NR_gNB_PUCCH_t *pucch = gNB->pucch + i;
-    if (!(pucch && pucch->active && pucch->frame == frame_rx && pucch->slot == slot_rx))
-      continue;
-    update_rb_mask_pucch(rb_mask_ul, gNB, slot_rx, &pucch->pucch_pdu);
-  }
+  pucch_rb_mask_iter_data_t d = {rb_mask_ul, gNB, frame_rx, slot_rx};
+  ringbuf_iter_while(&gNB->pucch_queue, pucch_rb_mask_helper, &d);
 
   for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
     NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
@@ -968,7 +982,7 @@ void nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
   }
 }
 
-static void handle_pucch(PHY_VARS_gNB *gNB, c16_t **rxdataF, const NR_gNB_PUCCH_t *pucch, nfapi_nr_uci_t *uci)
+static void handle_pucch(PHY_VARS_gNB *gNB, c16_t **rxdataF, const NR_gNB_PUCCH_job_t *pucch, nfapi_nr_uci_t *uci)
 {
   const nfapi_nr_pucch_pdu_t *pucch_pdu = &pucch->pucch_pdu;
 
@@ -990,16 +1004,52 @@ static void handle_pucch(PHY_VARS_gNB *gNB, c16_t **rxdataF, const NR_gNB_PUCCH_
   }
 }
 
+static bool drop_old_pucch(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  const fsn_t *now = user;
+  const fsn_t t = {pucch->frame, pucch->slot, now->mu};
+  bool drop = fsn_in_the_past(t, *now);
+  if (drop)
+    LOG_E(NR_PHY, "%4d.%2d PUCCH job for UE %04x is in the past (%4d.%2d)\n", now->f, now->s, pucch->pucch_pdu.rnti, t.f, t.s);
+  return drop;
+}
+
+typedef struct {
+  PHY_VARS_gNB *gNB;
+  fsn_t now;
+  nfapi_nr_uci_indication_t *uci_ind;
+} pucch_job_iter_data_t;
+static bool handle_pucch_job(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  pucch_job_iter_data_t *it = user;
+  const fsn_t t = {pucch->frame, pucch->slot, it->now.mu};
+  if (!fsn_equal(it->now, t))
+    return false; /* abort iteration */
+
+  PHY_VARS_gNB *gNB = it->gNB;
+  c16_t **rxdataF = gNB->common_vars.rxdataF[pucch->beam_nb];
+  nfapi_nr_uci_indication_t *uci_ind = it->uci_ind;
+  nfapi_nr_uci_t *uci = it->uci_ind->uci_list + it->uci_ind->num_ucis;
+  uci_ind->num_ucis += 1;
+  handle_pucch(gNB, rxdataF, pucch, uci);
+  return true; /* check the next element */
+}
+
 int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, NR_UL_IND_t *UL_INFO)
 {
   /* those variables to log T_GNB_PHY_PUCCH_PUSCH_IQ only when we try to decode */
-  int pucch_decode_done = 0;
   int pusch_decode_done = 0;
   int pusch_DTX = 0;
 
   const NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
   const uint16_t ofdm_symbol_size = frame_parms->ofdm_symbol_size;
   const uint8_t nb_antennas_rx = frame_parms->nb_antennas_rx;
+
+  fsn_t now = {frame_rx, slot_rx, frame_parms->numerology_index};
+  ringbuf_drop_while(&gNB->pucch_queue, drop_old_pucch, &now);
+
   LOG_D(PHY,"phy_procedures_gNB_uespec_RX frame %d, slot %d\n",frame_rx,slot_rx);
   {
     // Mask of occupied RBs, per symbol and PRB
@@ -1024,20 +1074,15 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
   }
 
   start_meas(&gNB->phy_proc_rx);
-  for (int i = 0; i < gNB->max_nb_pucch; i++) {
-    NR_gNB_PUCCH_t *pucch = &gNB->pucch[i];
-    if (!(pucch && pucch->active && pucch->frame == frame_rx && pucch->slot == slot_rx))
-      continue;
-    c16_t **rxdataF = gNB->common_vars.rxdataF[pucch->beam_nb];
-    pucch_decode_done = 1;
-    UL_INFO->uci_ind.uci_list = UL_INFO->uci_pdu_list;
-    UL_INFO->uci_ind.sfn = frame_rx;
-    UL_INFO->uci_ind.slot = slot_rx;
-    nfapi_nr_uci_t *uci = UL_INFO->uci_ind.uci_list + UL_INFO->uci_ind.num_ucis;
-    handle_pucch(gNB, rxdataF, pucch, uci);
-    UL_INFO->uci_ind.num_ucis += 1;
-    pucch->active = false;
-  }
+  /* Handle PUCCH jobs: the iterator will give a pointer to each job which is
+   * handled, and the current PUCCH job will be deleted from the queue/ring
+   * buffer, incurring minimal overhead. The first PUCCH job that does not
+   * match the current slot will terminate the iteration. */
+  UL_INFO->uci_ind.uci_list = UL_INFO->uci_pdu_list;
+  UL_INFO->uci_ind.sfn = frame_rx;
+  UL_INFO->uci_ind.slot = slot_rx;
+  pucch_job_iter_data_t d = {gNB, now, &UL_INFO->uci_ind};
+  int n_pucch = ringbuf_drop_while(&gNB->pucch_queue, handle_pucch_job, &d);
 
   UL_INFO->crc_ind.sfn = frame_rx;
   UL_INFO->crc_ind.slot = slot_rx;
@@ -1356,7 +1401,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
 
   stop_meas(&gNB->phy_proc_rx);
 
-  if (pucch_decode_done || pusch_decode_done) {
+  if (n_pucch > 0 || pusch_decode_done) {
     T(T_GNB_PHY_PUCCH_PUSCH_IQ,
       T_INT(frame_rx),
       T_INT(slot_rx),
