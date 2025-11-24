@@ -584,24 +584,23 @@ static void update_rb_mask_pusch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB 
 typedef struct {
   uint32_t (*rb_mask_ul)[9];
   PHY_VARS_gNB *gNB;
-  int frame;
-  int slot;
-} pucch_rb_mask_iter_data_t;
+  fsn_t now;
+} rb_mask_iter_data_t;
 bool pucch_rb_mask_helper(const void *data, void *user)
 {
   const NR_gNB_PUCCH_job_t *pucch = data;
-  pucch_rb_mask_iter_data_t *d = user;
-  if (pucch->frame != d->frame || pucch->slot != d->slot)
+  rb_mask_iter_data_t *d = user;
+  fsn_t t = {pucch->frame, pucch->slot, d->now.mu};
+  if (!fsn_equal(d->now, t))
     return false;
 
-  update_rb_mask_pucch(d->rb_mask_ul, d->gNB, d->slot, &pucch->pucch_pdu);
+  update_rb_mask_pucch(d->rb_mask_ul, d->gNB, d->now.s, &pucch->pucch_pdu);
   return true; /* check next */
 }
 
 // Function to fill UL RB mask to be used for N0 measurements
 static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
-                            int frame_rx,
-                            int slot_rx,
+                            fsn_t now,
                             uint32_t rb_mask_ul[14][9],
                             nfapi_nr_max_num_of_symbol_per_slot_t *slot_conf)
 {
@@ -617,21 +616,21 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
     }
   }
 
-  pucch_rb_mask_iter_data_t d = {rb_mask_ul, gNB, frame_rx, slot_rx};
+  rb_mask_iter_data_t d = {rb_mask_ul, gNB, now};
   ringbuf_iter_while(&gNB->pucch_queue, pucch_rb_mask_helper, &d);
 
   for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
     NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
     NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
     AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
-    if (!(ulsch->active && ulsch->frame == frame_rx && ulsch->slot == slot_rx && !ulsch->handled))
+    if (!(ulsch->active && ulsch->frame == now.f && ulsch->slot == now.s && !ulsch->handled))
       continue;
-    update_rb_mask_pusch(rb_mask_ul, gNB, slot_rx, &ulsch_harq->ulsch_pdu);
+    update_rb_mask_pusch(rb_mask_ul, gNB, now.s, &ulsch_harq->ulsch_pdu);
   }
 
   for (int i = 0; i < gNB->max_nb_srs; i++) {
     NR_gNB_SRS_t *srs = &gNB->srs[i];
-    if (!(srs && srs->active && srs->frame == frame_rx && srs->slot == slot_rx))
+    if (!(srs && srs->active && srs->frame == now.f && srs->slot == now.s))
       continue;
     nfapi_nr_srs_pdu_t *srs_pdu = &srs->srs_pdu;
     const uint8_t l0 = gNB->frame_parms.symbols_per_slot - 1 - srs_pdu->time_start_position;
@@ -1068,7 +1067,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
     nfapi_nr_max_num_of_symbol_per_slot_t *slot_conf = NULL;
     if (frame_parms->frame_type == TDD)
       slot_conf = gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot_rx].max_num_of_symbol_per_slot_list;
-    fill_ul_rb_mask(gNB, frame_rx, slot_rx, rb_mask_ul, slot_conf);
+    fill_ul_rb_mask(gNB, now, rb_mask_ul, slot_conf);
 
     int first_symb = 0, num_symb = 0;
     if (frame_parms->frame_type == TDD)
