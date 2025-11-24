@@ -466,7 +466,6 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, int
             pusch_pdu->pusch_data.tb_size);
       nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, NULL, 0, crc, pdu);
       gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_NACK");
-      ulsch->handled = 1;
       LOG_D(PHY, "ULSCH %d in error\n",ULSCH_id);
       ulsch->last_iteration_cnt = ulsch->max_ldpc_iterations; // Setting to max_ldpc_iterations is sufficient given that this variable is only used for checking for failure
     }
@@ -597,6 +596,17 @@ bool pucch_rb_mask_helper(const void *data, void *user)
   update_rb_mask_pucch(d->rb_mask_ul, d->gNB, d->now.s, &pucch->pucch_pdu);
   return true; /* check next */
 }
+bool pusch_rb_mask_helper(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *pusch = data;
+  rb_mask_iter_data_t *d = user;
+  fsn_t t = {pusch->frame, pusch->slot, d->now.mu};
+  if (!fsn_equal(d->now, t))
+    return false;
+
+  update_rb_mask_pusch(d->rb_mask_ul, d->gNB, d->now.s, &pusch->pusch_pdu);
+  return true; /* check next */
+}
 
 // Function to fill UL RB mask to be used for N0 measurements
 static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
@@ -618,15 +628,7 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
 
   rb_mask_iter_data_t d = {rb_mask_ul, gNB, now};
   ringbuf_iter_while(&gNB->pucch_queue, pucch_rb_mask_helper, &d);
-
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-    NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
-    NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
-    AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
-    if (!(ulsch->active && ulsch->frame == now.f && ulsch->slot == now.s && !ulsch->handled))
-      continue;
-    update_rb_mask_pusch(rb_mask_ul, gNB, now.s, &ulsch_harq->ulsch_pdu);
-  }
+  ringbuf_iter_while(&gNB->pusch_queue, pusch_rb_mask_helper, &d);
 
   for (int i = 0; i < gNB->max_nb_srs; i++) {
     NR_gNB_SRS_t *srs = &gNB->srs[i];
@@ -1024,6 +1026,16 @@ static bool drop_old_pucch(const void *data, void *user)
     LOG_E(NR_PHY, "%4d.%2d PUCCH job for UE %04x is in the past (%4d.%2d)\n", now->f, now->s, pucch->pucch_pdu.rnti, t.f, t.s);
   return drop;
 }
+static bool drop_old_pusch(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *pusch = data;
+  const fsn_t *now = user;
+  const fsn_t t = {pusch->frame, pusch->slot, now->mu};
+  bool drop = fsn_in_the_past(t, *now);
+  if (drop)
+    LOG_E(NR_PHY, "%4d.%2d PUSCH job for UE %04x is in the past (%4d.%2d)\n", now->f, now->s, pusch->pusch_pdu.rnti, t.f, t.s);
+  return drop;
+}
 
 typedef struct {
   PHY_VARS_gNB *gNB;
@@ -1047,10 +1059,72 @@ static bool handle_pucch_job(const void *data, void *user)
   return true; /* check the next element */
 }
 
+struct pusch_job_iter_data_t {
+  PHY_VARS_gNB *gNB;
+  fsn_t now;
+  NR_UL_IND_t *UL_INFO;
+  int *ulsch_idx_to_decode;
+  int *num_pusch;
+  int *pusch_DTX;
+};
+static int find_nr_ulsch_idx(PHY_VARS_gNB *gNB, uint16_t rnti, int pid)
+{
+  AssertFatal(gNB != NULL, "gNB is null\n");
+
+  int16_t first_free_index = -1;
+  for (int i = 0; i < gNB->max_nb_pusch; i++) {
+    const NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[i];
+    AssertFatal(ulsch, "gNB->ulsch[%d] is null\n", i);
+    if (!ulsch->active) {
+      if (first_free_index == -1)
+        first_free_index = i;
+    } else {
+      // if there is already an active ULSCH for this RNTI and HARQ_PID
+      if ((ulsch->harq_pid == pid) && (ulsch->rnti == rnti))
+        return i;
+    }
+  }
+  return first_free_index;
+}
+static bool handle_pusch_job_trigger(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *job = data;
+  struct pusch_job_iter_data_t *it = user;
+  const fsn_t t = {job->frame, job->slot, it->now.mu};
+  if (!fsn_equal(it->now, t))
+    return false; /* abort iteration */
+
+  const nfapi_nr_pusch_pdu_t *pdu = &job->pusch_pdu;
+  int pid = pdu->pusch_data.harq_process_id;
+  int ULSCH_id = find_nr_ulsch_idx(it->gNB, pdu->rnti, pid);
+  if (ULSCH_id < 0) {
+    LOG_E(NR_PHY, "%4d.%2d cannot handle PUSCH job of RNTI %04x: no space\n", job->frame, job->slot, pdu->rnti);
+    return true; // continue with next
+  }
+  /* (re-)initialize this PUSCH context from job data */
+  NR_gNB_ULSCH_t *ulsch = &it->gNB->ulsch[ULSCH_id];
+  ulsch->active = true;
+  ulsch->frame = it->now.f;
+  ulsch->slot = it->now.s;
+  ulsch->rnti = pdu->rnti;
+  ulsch->harq_pid = pid;
+  ulsch->beam_nb = job->beam_nb;
+  ulsch->harq_process->ulsch_pdu = job->pusch_pdu;
+  if (pdu->pusch_data.new_data_indicator) {
+    ulsch->harq_process->harq_to_be_cleared = true;
+    ulsch->harq_process->round = 0;
+  } else {
+    ulsch->harq_process->round++;
+  }
+  NR_gNB_PUSCH *pusch_vars = &it->gNB->pusch_vars[ULSCH_id];
+  if (handle_pusch_decode_trigger(it->gNB, pusch_vars, ulsch, it->UL_INFO, it->pusch_DTX))
+    it->ulsch_idx_to_decode[(*it->num_pusch)++] = ULSCH_id;
+  return true;
+}
+
 int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, NR_UL_IND_t *UL_INFO)
 {
   /* those variables to log T_GNB_PHY_PUCCH_PUSCH_IQ only when we try to decode */
-  int pusch_decode_done = 0;
   int pusch_DTX = 0;
 
   const NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
@@ -1059,6 +1133,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
 
   fsn_t now = {frame_rx, slot_rx, frame_parms->numerology_index};
   ringbuf_drop_while(&gNB->pucch_queue, drop_old_pucch, &now);
+  ringbuf_drop_while(&gNB->pusch_queue, drop_old_pusch, &now);
 
   LOG_D(PHY,"phy_procedures_gNB_uespec_RX frame %d, slot %d\n",frame_rx,slot_rx);
   {
@@ -1102,18 +1177,8 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
   UL_INFO->rx_ind.pdu_list = UL_INFO->rx_pdu_list;
   int num_pusch = 0;
   int ulsch_idx_to_decode[gNB->max_nb_pusch];
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-    ulsch_idx_to_decode[ULSCH_id] = -1;
-    NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
-    if (!(ulsch->active && ulsch->frame == frame_rx && ulsch->slot == slot_rx && !ulsch->handled))
-      continue;
-
-    pusch_decode_done = 1;
-    NR_gNB_PUSCH *pusch_vars = &gNB->pusch_vars[ULSCH_id];
-
-    if (handle_pusch_decode_trigger(gNB, pusch_vars, ulsch, UL_INFO, &pusch_DTX))
-      ulsch_idx_to_decode[num_pusch++] = ULSCH_id;
-  }
+  struct pusch_job_iter_data_t e = {gNB, now, UL_INFO, ulsch_idx_to_decode, &num_pusch, &pusch_DTX};
+  int n_pusch = ringbuf_drop_while(&gNB->pusch_queue, handle_pusch_job_trigger, &e);
 
   /* Do ULSCH decoding time measurement only when number of PUSCH is limited to 1
    * (valid for unitary physical simulators). ULSCH processing lopp is then executed
@@ -1336,7 +1401,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
 
   stop_meas(&gNB->phy_proc_rx);
 
-  if (n_pucch > 0 || pusch_decode_done) {
+  if (n_pucch > 0 || n_pusch > 0) {
     T(T_GNB_PHY_PUCCH_PUSCH_IQ,
       T_INT(frame_rx),
       T_INT(slot_rx),

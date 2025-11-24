@@ -460,6 +460,7 @@ void init_nr_transport(PHY_VARS_gNB *gNB)
   gNB->max_nb_pusch = buffer_ul_slots ? MAX_MOBILES_PER_GNB * buffer_ul_slots : 1;
   gNB->max_nb_srs = buffer_ul_slots ? buffer_ul_slots << 1 : 1; // assuming at most 2 SRS per slot
 
+  gNB->pusch_queue = ringbuf_alloc(gNB->max_nb_pusch, sizeof(NR_gNB_PUSCH_job_t));
   gNB->pucch_queue = ringbuf_alloc(gNB->max_nb_pucch, sizeof(NR_gNB_PUCCH_job_t));
 
   gNB->srs = (NR_gNB_SRS_t *)malloc16(gNB->max_nb_srs * sizeof(NR_gNB_SRS_t));
@@ -481,6 +482,7 @@ void reset_nr_transport(PHY_VARS_gNB *gNB)
 {
   const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
 
+  ringbuf_free(&gNB->pusch_queue);
   ringbuf_free(&gNB->pucch_queue);
   free(gNB->srs);
 
