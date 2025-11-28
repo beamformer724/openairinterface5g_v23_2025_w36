@@ -64,7 +64,7 @@
     <options>/opt/oai-cn5g-fed-develop-2025-jan/ci-scripts/charts/oai-cu/ oaicicd-core-for-fhi72 %%image_tag%%</options>
   </testCase>
 
-  <testCase id="203400">
+  <testCase id="200000">
     <class>Custom_Script</class>
     <desc>Setup sriov and network interfaces VVDN</desc>
     <node>stonechat</node>
