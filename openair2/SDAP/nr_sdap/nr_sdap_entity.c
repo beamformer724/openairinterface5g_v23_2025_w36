@@ -622,6 +622,46 @@ void nr_sdap_release_drb(ue_id_t ue_id, int drb_id, int pdusession_id)
     LOG_E(SDAP, "Couldn't find a SDAP entity associated with PDU session ID %d\n", pdusession_id);
 }
 
+/** @brief Add QoS flows (QFIs) to an existing DRB on the SDAP entity.
+ * This updates the QFI-to-DRB mapping using the existing SDAP role and default DRB
+ * for the given (ue_id, pdusession_id, drb_id). */
+void nr_sdap_entity_add_qos_flows(ue_id_t ue_id, int pdusession_id, int drb_id, const uint8_t *qfis, int n_qfis)
+{
+  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
+  if (!entity) {
+    LOG_W(SDAP,
+          "gNB SDAP: no entity found for UE %lu PDU session %d when adding QoS flows to DRB %d\n",
+          ue_id,
+          pdusession_id,
+          drb_id);
+    return;
+  }
+
+  /* Derive SDAP role from entity configuration */
+  uint8_t role = NO_SDAP_HEADER;
+  if (entity->enable_sdap) {
+    if (entity->is_gnb) {
+      role |= SDAP_UL_RX;
+      role |= SDAP_DL_TX;
+    } else {
+      role |= SDAP_UL_TX;
+      role |= SDAP_DL_RX;
+    }
+  }
+
+  sdap_config_t sdap = {.pdusession_id = pdusession_id,
+                        .drb_id = drb_id,
+                        .role = role,
+                        .defaultDRB = (entity->default_drb == drb_id),
+                        .mappedQFIs2AddCount = n_qfis};
+
+  for (int i = 0; i < n_qfis; i++)
+    sdap.mappedQFIs2Add[i] = qfis[i];
+
+  /* Reuse existing SDAP update path */
+  entity->qfi2drb_map_update(entity, &sdap);
+}
+
 bool nr_sdap_delete_entity(ue_id_t ue_id, int pdusession_id)
 {
   nr_sdap_entity_t *entityPtr = sdap_info.sdap_entity_llist;

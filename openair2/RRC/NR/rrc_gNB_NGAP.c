@@ -96,6 +96,7 @@
 #include "rrc_cell_management.h"
 #include "common/utils/alg/find.h"
 #include "common/utils/nr/nr_common.h"
+#include "openair2/E1AP/lib/e1ap_bearer_context_management.h"
 
 #ifdef E2_AGENT
 #include "openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h"
@@ -965,11 +966,111 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
   init_delayed_action(&UE->delayed_action);
 }
 
-/** @brief Update existing QoS Flow mapped in the UE context */
-static void nr_rrc_update_qos(seq_arr_t *list, const int nb_qos, const pdusession_level_qos_parameter_t *in_qos)
+/* Find or create pdu_session_to_mod_t entry in e1_req */
+static pdu_session_to_mod_t *find_or_add_pdu_session_mod(e1ap_bearer_mod_req_t *e1_req, int pdusession_id)
 {
-  DevAssert(nb_qos == 1);
+  // Check if PDU session already exists in modify list
+  for (uint8_t i = 0; i < e1_req->numPDUSessionsMod; ++i) {
+    if (e1_req->pduSessionMod[i].sessionId == pdusession_id)
+      return &e1_req->pduSessionMod[i];
+  }
+  // Create new entry
+  DevAssert(e1_req->numPDUSessionsMod < NR_MAX_NB_PDU_SESSIONS);
+  pdu_session_to_mod_t *pdu_mod = &e1_req->pduSessionMod[e1_req->numPDUSessionsMod++];
+  memset(pdu_mod, 0, sizeof(*pdu_mod));
+  pdu_mod->sessionId = pdusession_id;
+  return pdu_mod;
+}
+
+/** @brief Find unused DRBs (no QoS flows mapped) and add them to E1AP removal list
+ * @param rrc RRC instance
+ * @param UE UE context
+ * @param pduSession PDU session to check
+ * @param e1_req E1AP bearer modification request (DRBs to remove are added here) */
+static void fill_e1_unused_drbs_to_remove(gNB_RRC_UE_t *UE, rrc_pdu_session_param_t *pduSession, e1ap_bearer_mod_req_t *e1_req)
+{
+  pdusession_t *dst = &pduSession->param;
+  // Find or create PDU session entry in e1_req
+  pdu_session_to_mod_t *pdu_mod = find_or_add_pdu_session_mod(e1_req, dst->pdusession_id);
+
+  // Check if any remaining QoS for this PDU session still references the same DRB
+  FOR_EACH_SEQ_ARR (drb_t *, drb, &UE->drbs) {
+    if (drb->pdusession_id != dst->pdusession_id)
+      continue;
+    bool drb_still_used = false;
+    FOR_EACH_SEQ_ARR (nr_rrc_qos_t *, qos, &dst->qos) {
+      if (qos->drb_id == drb->drb_id) {
+        drb_still_used = true;
+        break;
+      }
+    }
+    if (!drb_still_used) {
+      if (nr_rrc_remove_drb_by_id(&UE->drbs, drb->drb_id)) {
+        LOG_I(NR_RRC,
+              "UE %d: removed DRB ID %d for PDU session %d (no remaining QoS flows mapped)\n",
+              UE->rrc_ue_id,
+              drb->drb_id,
+              dst->pdusession_id);
+      }
+      // Add DRB to remove directly to e1_req
+      DevAssert(pdu_mod->n_drb_to_remove < E1AP_MAX_NUM_DRBS);
+      drb_to_remove_t *rem = &pdu_mod->drbs_to_remove[pdu_mod->n_drb_to_remove++];
+      rem->id = drb->drb_id;
+    }
+  }
+}
+
+/* Find or create DRB_nGRAN_to_mod_t entry inside a PDU session modification
+ * If creating a new entry, populates all QoS flows that map to this DRB */
+static DRB_nGRAN_to_mod_t *find_or_add_drb_mod(pdu_session_to_mod_t *pdu_mod, long drb_id, const pdusession_t *session)
+{
+  // Check if DRB already exists in modify list
+  for (int i = 0; i < pdu_mod->numDRB2Modify; ++i) {
+    if (pdu_mod->DRBnGRanModList[i].id == drb_id)
+      return &pdu_mod->DRBnGRanModList[i];
+  }
+  // Create new entry and populate all QoS flows that map to this DRB
+  DevAssert(pdu_mod->numDRB2Modify < E1AP_MAX_NUM_DRBS);
+  DRB_nGRAN_to_mod_t *mod = &pdu_mod->DRBnGRanModList[pdu_mod->numDRB2Modify++];
+  memset(mod, 0, sizeof(*mod));
+  mod->id = drb_id;
+  // Populate all QoS flows that map to this DRB
+  FOR_EACH_SEQ_ARR (nr_rrc_qos_t *, q, &session->qos) {
+    if (q->drb_id != drb_id)
+      continue;
+    DevAssert(mod->numQosFlowsMod < E1AP_MAX_NUM_QOS_FLOWS);
+    qos_flow_to_setup_t *dst = &mod->qosFlows[mod->numQosFlowsMod++];
+    *dst = fill_e1_qos_flow_to_setup(&q->qos);
+  }
+  return mod;
+}
+
+/** @brief Update existing QoS flows or add new ones (Add or Modify QoS Flows) and
+ *         ensure proper DRB mapping for the updated flows.
+ *  @note This processes the "QosFlowAddOrModifyRequestList" IE in NGAP PDU Session
+ *        Resource Modify Request. QoS flows can be either updated if they exist
+ *        or added if they don't exist. DRBs are reused or created as in nr_rrc_add_bearers.
+ *  @param e1_req E1 Bearer Context Modification request to populate DRB-To-Setup/Modify lists */
+static void nr_rrc_update_qos(gNB_RRC_INST *rrc,
+                              gNB_RRC_UE_t *UE,
+                              rrc_pdu_session_param_t *pduSession,
+                              const int nb_qos,
+                              const pdusession_level_qos_parameter_t *in_qos,
+                              e1ap_bearer_mod_req_t *e1_req)
+{
+  DevAssert(rrc);
+  DevAssert(UE);
+  DevAssert(pduSession);
+  DevAssert(e1_req);
+  pdusession_t *session = &pduSession->param;
+
   DevAssert(nb_qos < MAX_QOS_FLOWS);
+
+  // Create PDU session entry in e1_req (e1_req starts empty, so always create new entry)
+  DevAssert(e1_req->numPDUSessionsMod < NR_MAX_NB_PDU_SESSIONS);
+  pdu_session_to_mod_t *pdu_mod = &e1_req->pduSessionMod[e1_req->numPDUSessionsMod++];
+  pdu_mod->sessionId = session->pdusession_id;
+
   for (uint8_t i = 0; i < nb_qos; ++i) {
     const pdusession_level_qos_parameter_t *q_in = &in_qos[i];
 
@@ -990,7 +1091,9 @@ static void nr_rrc_update_qos(seq_arr_t *list, const int nb_qos, const pdusessio
       continue;
     }
 
-    nr_rrc_qos_t *qos = find_qos(list, q_in->qfi);
+    // Add or update QoS flow in the PDU session
+    nr_rrc_qos_t *qos = find_qos(&session->qos, q_in->qfi);
+
     if (qos) {
       pdusession_level_qos_parameter_t *dst_qos = &qos->qos;
       AssertFatal(qos->qos.qfi == q_in->qfi, "QoS Flow to modify must match existing one");
@@ -1024,22 +1127,104 @@ static void nr_rrc_update_qos(seq_arr_t *list, const int nb_qos, const pdusessio
           *out_non_dyn->qos_priority = *in_non_dynamic->qos_priority;
         }
       }
+      // Existing QoS flow: update it and mark DRB for modification
+      int drb_id = qos->drb_id;
+      LOG_I(NR_RRC, "Updating QoS for QFI=%d (DRB=%d)\n", q_in->qfi, drb_id);
+      // Mark existing DRB for modification (adds to DRBnGRanModList and populates QoS flows)
+      DevAssert(drb_id > 0 && drb_id <= MAX_DRBS_PER_UE);
+      find_or_add_drb_mod(pdu_mod, drb_id, session);
     } else {
-      LOG_E(NR_RRC, "Failed to update QoS for QFI=%d: QoS flow not found\n", q_in->qfi);
+      // New QoS flow: add it and either setup new DRB or modify existing DRB
+      LOG_I(NR_RRC, "Adding new QoS flow for QFI=%d\n", q_in->qfi);
+      qos = add_qos(&session->qos, q_in);
+      if (!qos) {
+        LOG_E(NR_RRC, "Failed to add QoS flow for QFI=%d\n", q_in->qfi);
+        continue;
+      }
+      bool is_new_drb = nr_rrc_assign_drb_to_qos_flow(rrc, UE, session, qos);
+
+      // Populate E1AP request based on whether DRB is new or existing
+      if (is_new_drb) {
+        // New DRB: add to setup list (DRBnGRanList) and populates QoS flows internally
+        drb_t *rrc_drb = get_drb(&UE->drbs, qos->drb_id);
+        DevAssert(rrc_drb);
+        DevAssert(pdu_mod->numDRB2Setup < E1AP_MAX_NUM_DRBS);
+        pdu_mod->DRBnGRanList[pdu_mod->numDRB2Setup++] =
+            fill_e1_drb_to_setup(rrc_drb, session, rrc->configuration.um_on_default_drb, UE->redcap_cap);
+      } else {
+        // Existing DRB found: mark it for modification (adds to DRBnGRanModList and populates QoS flows)
+        DevAssert(qos->drb_id > 0 && qos->drb_id <= MAX_DRBS_PER_UE);
+        find_or_add_drb_mod(pdu_mod, qos->drb_id, session);
+      }
     }
   }
+
 }
 
-/** @brief Update stored pdusession_t in list from NGAP PDU Session Resource item */
-static void nr_rrc_update_pdusession(pdusession_t *dst, const pdusession_resource_mod_item_t *src)
+/** @brief Update stored PDU session from NGAP PDU Session Resource item.
+ *  - Updates basic PDU session fields
+ *  - Applies QoS Add/Modify (including DRB mapping)
+ *  - Applies QoS Flow To Release and removes DRBs when no longer referenced
+ *    by any QoS flow of this PDU session.
+ *  Purely RRC-side; no E1/F1 interaction. */
+static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
+                                     gNB_RRC_UE_t *UE,
+                                     rrc_pdu_session_param_t *pduSession,
+                                     const pdusession_resource_mod_item_t *src,
+                                     e1ap_bearer_mod_req_t *e1_req)
 {
+  pdusession_t *dst = &pduSession->param;
   dst->pdusession_id = src->pdusession_id;
   dst->nas_pdu = src->nas_pdu;
   dst->nssai = src->nssai;
   DevAssert(dst->qos.data); // QoS list has to be initialized at this stage
-  // Update QoS flow
+
   const pdusession_mod_req_transfer_t *transfer = &src->pdusessionTransfer;
-  nr_rrc_update_qos(&dst->qos, transfer->nb_qos_to_add_modify, transfer->qos_to_add_modify);
+
+  // QoS flows to release + DRB lifetime enforcement
+  for (uint8_t i = 0; i < transfer->nb_qos_to_release; ++i) {
+    const int qfi = transfer->qos_to_release[i].qfi;
+
+    nr_rrc_qos_t *qos = find_qos(&dst->qos, qfi);
+    if (!qos) {
+      LOG_W(NR_RRC,
+            "UE %d: QoS Flow To Release with QFI=%d not found in PDU session %d, skipping release\n",
+            UE->rrc_ue_id,
+            qfi,
+            dst->pdusession_id);
+      continue;
+    }
+
+    // Remove the QoS flow from the PDU session QoS list
+    rm_qos(&dst->qos, qfi);
+  }
+
+  // Find unused DRBs and add them to E1AP removal list
+  fill_e1_unused_drbs_to_remove(UE, pduSession, e1_req);
+
+  // Update default DRB in SDAP configuration
+  if (!dst->sdap_config.default_drb) {
+    bool default_set = false;
+
+    // TS 23.501 §5.7.2.7: the QoS Flow associated with the default QoS rule
+    // should be a Non-GBR QoS Flow and the subscribed default 5QI is a
+    // Non-GBR 5QI from the standardized value range.
+    FOR_EACH_SEQ_ARR (nr_rrc_qos_t *, qos, &dst->qos) {
+      if (qos->qos.fiveQI_type == NON_DYNAMIC
+          && nr_rrc_is_non_gbr_fiveqi(qos->qos.qos_characteristics.non_dynamic.fiveQI)
+          && !default_set) {
+        dst->sdap_config.default_drb = qos->drb_id;
+        default_set = true;
+        break;
+      }
+    }
+
+    if (!default_set) {
+      LOG_E(NR_RRC,
+            "No standardized Non-GBR default 5QI QoS flow found in PDU session %d; cannot set SDAP default DRB\n",
+            dst->pdusession_id);
+    }
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -1089,6 +1274,10 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   bool all_failed = true;
   DevAssert(req->nb_pdusessions_tomodify <= NR_MAX_NB_PDU_SESSIONS);
+  e1ap_bearer_mod_req_t e1_req = {0};
+  if (req->nb_pdusessions_tomodify > 0) {
+    e1_req.pduSessionMod = calloc_or_fail(req->nb_pdusessions_tomodify, sizeof(*e1_req.pduSessionMod));
+  }
   for (int i = 0; i < req->nb_pdusessions_tomodify; i++) {
     const pdusession_resource_mod_item_t *sessMod = &req->pdusession[i];
     rrc_pdu_session_param_t *session = find_pduSession(&UE->pduSessions, sessMod->pdusession_id);
@@ -1105,12 +1294,23 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       all_failed = false;
       session->status = PDU_SESSION_STATUS_TOMODIFY;
       session->cause.type = NGAP_CAUSE_NOTHING;
-      nr_rrc_update_pdusession(&session->param, sessMod);
+      // QoS flows to add/modify (including DRB mapping)
+      const pdusession_mod_req_transfer_t *transfer = &sessMod->pdusessionTransfer;
+      nr_rrc_update_qos(rrc, UE, session, transfer->nb_qos_to_add_modify, transfer->qos_to_add_modify, &e1_req);
+      nr_rrc_update_pdusession(rrc, UE, session, sessMod, &e1_req);
     }
   }
 
   if (!all_failed) {
-    rrc_gNB_modify_dedicatedRRCReconfiguration(rrc, UE);
+    // If needed, send E1 Bearer Context Modification for this PDU Session Modify
+    if (e1_req.numPDUSessionsMod > 0 && ue_associated_to_cuup(rrc, UE)) {
+      e1_req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
+      e1_req.gNB_cu_up_ue_id = UE->rrc_ue_id;
+      sctp_assoc_t assoc_id = get_existing_cuup_for_ue(rrc, UE);
+      rrc->cucp_cuup.bearer_context_mod(assoc_id, &e1_req);
+    }
+    // Init delayed PDU Session Modify transaction
+    init_delayed_action(&UE->delayed_action);
   } else {
     MessageDef *msg_fail_p = itti_alloc_new_message(TASK_RRC_GNB, 0, NGAP_PDUSESSION_MODIFY_RESP);
     if (msg_fail_p == NULL) {
@@ -1119,6 +1319,7 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
     }
     rrc_gNB_send_NGAP_PDUSESSION_MODIFY_RESP(rrc, UE, xid);
   }
+  free_e1ap_context_mod_request(&e1_req);
   return (0);
 }
 
