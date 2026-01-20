@@ -283,7 +283,7 @@ static int read_prach_data(ru_info_t *ru, int frame, int slot)
             }
           }
         } else if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_BLKFLOAT) {
-
+          /* 12 PRBs cover 139 REs */
           int16_t local_dst[12 * 2 * N_SC_PER_PRB] __attribute__((aligned(64)));
 
 #if defined(__i386__) || defined(__x86_64__)
@@ -325,7 +325,6 @@ int write_prach_data(uint32_t **prachDataF, int nb_rx, int frame, int slot)
   struct xran_fh_config *fh_cfg = get_xran_fh_config(0);
   int prach_sym = 1; // TODO: Use get_prach_conf_duration(0);
   struct xran_ru_config *ru_conf = &fh_cfg->ru_conf;
-  AssertFatal(ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_NONE, "Only COMPMETHOD_NONE is supported in write_prach_data\n");
   int slots_per_frame = 10 << fh_cfg->frame_conf.nNumerology;
   int slots_per_subframe = 1 << fh_cfg->frame_conf.nNumerology;
 
@@ -337,12 +336,64 @@ int write_prach_data(uint32_t **prachDataF, int nb_rx, int frame, int slot)
   for (int sym_idx = 0; sym_idx < prach_sym; sym_idx++) {
     for (int aa = 0; aa < nb_rx; aa++) {
       oran_buf_list_t *bufs = get_xran_buffers(0);
-      int16_t *dst = (int16_t *)bufs->prachdst[aa][tti % XRAN_N_FE_BUF_LEN].pBuffers[sym_idx].pData;
+      uint8_t *dst_u8 =
+          (uint8_t *)bufs->prachdst[aa][tti % XRAN_N_FE_BUF_LEN]
+              .pBuffers[sym_idx].pData;
+
       int16_t *src = (int16_t *)prachDataF[aa];
+      /* ---------- NO COMPRESSION ---------- */
       if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_NONE) {
+
+        int16_t *dst = (int16_t *)dst_u8;
+
         for (int idx = 0; idx < 139 * 2; idx++) {
-          dst[idx + g_kbar] = ((int16_t)htons(src[idx]));
+          dst[idx + g_kbar] = htons(src[idx]);
         }
+
+      /* ---------- BFP COMPRESSION ---------- */
+      } else if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_BLKFLOAT) {
+
+        /* PRACH uses 139 REs → pack into 12 PRBs */
+        int nRBs = 12;
+        int payload_len = (3 * ru_conf->iqWidth_PRACH + 1) * nRBs;
+
+        /* Zero-padded local buffer for BFP input */
+        int16_t local_src[12 * 12 * 2] __attribute__((aligned(64))) = {0};
+
+        /* Copy PRACH data into RB-aligned buffer */
+        for (int idx = 0; idx < 139 * 2; idx++) {
+          local_src[idx + g_kbar] = src[idx];
+        }
+
+#if defined(__i386__) || defined(__x86_64__)
+        struct xranlib_compress_request bfp_req = {};
+        struct xranlib_compress_response bfp_rsp = {};
+
+        bfp_req.data_in = local_src;
+        bfp_req.numRBs = nRBs;
+        bfp_req.len = payload_len;
+        bfp_req.compMethod = XRAN_COMPMETHOD_BLKFLOAT;
+        bfp_req.iqWidth = ru_conf->iqWidth_PRACH;
+
+        bfp_rsp.data_out = (int8_t *)dst_u8;
+        bfp_rsp.len = 0;
+
+        xranlib_compress_avx512(&bfp_req, &bfp_rsp);
+
+#elif defined(__arm__) || defined(__aarch64__)
+        armral_bfp_compression(
+            ru_conf->iqWidth_PRACH,
+            nRBs,
+            local_src,
+            (int8_t *)dst_u8
+        );
+#else
+        AssertFatal(0, "PRACH BFP compression not supported on this architecture");
+#endif
+
+      } else {
+        AssertFatal(0, "Unsupported PRACH compression method %d\n",
+                    ru_conf->compMeth_PRACH);
       }
     }
   }
@@ -353,9 +404,6 @@ int write_pusch(uint32_t* txdataF_symb, int frame, int slot, int symbol, int aar
 {
   AssertFatal(txdataF_symb != NULL, "txdataF_symb is NULL\n");
   int tti = 20 * frame + slot;
-
-  void *ptr = NULL;
-  int32_t *pos = NULL;
   int idx = 0;
 
   const struct xran_fh_config *fh_cfg = get_xran_fh_config(0);
@@ -363,65 +411,107 @@ int write_pusch(uint32_t* txdataF_symb, int frame, int slot, int symbol, int aar
   int fftsize = 1 << fh_cfg->ru_conf.fftSize;
 
   oran_buf_list_t *bufs = get_xran_buffers(0);
-  const struct xran_frame_config *frame_conf = &get_xran_fh_config(0)->frame_conf;
-  if(!is_tdd_ul_symbol(frame_conf, slot, symbol)){
-    LOG_W(HW, "Trying to write PUSCH data in non UL symbol %d.%d.%d\n", frame, slot, symbol);
+  const struct xran_frame_config *frame_conf = &fh_cfg->frame_conf;
+
+  if (!is_tdd_ul_symbol(frame_conf, slot, symbol)) {
+    LOG_I(HW, "Trying to write PUSCH data in non UL symbol %d.%d.%d\n",
+          frame, slot, symbol);
   }
 
   uint8_t *pData = bufs->src[aarx][tti % XRAN_N_FE_BUF_LEN].pBuffers[symbol % XRAN_NUM_OF_SYMBOL_PER_SLOT].pData;
   AssertFatal(pData != NULL, "pData is NULL\n");
+
   uint8_t *pPrbMapData = bufs->srccp[aarx][tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
-  struct xran_prb_map *pPrbMap = (struct xran_prb_map *)pPrbMapData;
-  ptr = pData;
-  pos = (int32_t*)txdataF_symb;
+  struct xran_prb_map *pRbMap = (struct xran_prb_map *)pPrbMapData;
 
-  uint8_t *u8dptr;
-  struct xran_prb_map *pRbMap = pPrbMap;
+  uint8_t *u8dptr = pData;
+  uint8_t *dst    = u8dptr;
+  int32_t *pos    = (int32_t *)txdataF_symb;
 
-  uint32_t idxElm = 0;
-  u8dptr = (uint8_t *)ptr;
-  int16_t payload_len = 0;
+  for (uint32_t idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
 
-  uint8_t *dst = (uint8_t *)u8dptr;
-
-  struct xran_prb_elm *p_prbMapElm = &pRbMap->prbMap[idxElm];
-
-  for (idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
-    struct xran_section_desc *p_sec_desc = NULL;
-    p_prbMapElm = &pRbMap->prbMap[idxElm];
-
-
-    p_sec_desc = &p_prbMapElm->sec_desc[symbol][0];
-    dst = xran_add_hdr_offset(dst, p_prbMapElm->compMethod);
+    struct xran_prb_elm *p_prbMapElm = &pRbMap->prbMap[idxElm];
+    struct xran_section_desc *p_sec_desc =
+        &p_prbMapElm->sec_desc[symbol][0];
 
     AssertFatal(p_sec_desc != NULL, "p_sec_desc == NULL\n");
-    uint16_t *dst16 = (uint16_t *)dst;
 
-    int pos_len = 0;
+    dst = xran_add_hdr_offset(dst, p_prbMapElm->compMethod);
+
+    /* ---------- PRB extraction ---------- */
+
     int neg_len = 0;
+    int pos_len = 0;
 
-    if (p_prbMapElm->nRBStart < (nPRBs >> 1)) // there are PRBs left of DC
-      neg_len = min((nPRBs * 6) - (p_prbMapElm->nRBStart * 12), p_prbMapElm->nRBSize * N_SC_PER_PRB);
+    if (p_prbMapElm->nRBStart < (nPRBs >> 1))
+      neg_len = min((nPRBs * 6) - (p_prbMapElm->nRBStart * 12),
+                    p_prbMapElm->nRBSize * N_SC_PER_PRB);
+
     pos_len = (p_prbMapElm->nRBSize * N_SC_PER_PRB) - neg_len;
-    // Calculation of the pointer for the section in the buffer.
-    // start of positive frequency component
-    uint16_t *src1 = (uint16_t *)&pos[(neg_len == 0) ? ((p_prbMapElm->nRBStart * N_SC_PER_PRB) - (nPRBs * 6)) : 0];
-    // start of negative frequency component
-    uint16_t *src2 = (uint16_t *)&pos[(p_prbMapElm->nRBStart * N_SC_PER_PRB) + fftsize - (nPRBs * 6)];
+
+    uint16_t *src1 = (uint16_t *)&pos[(neg_len == 0)
+                     ? ((p_prbMapElm->nRBStart * N_SC_PER_PRB) - (nPRBs * 6))
+                     : 0];
+
+    uint16_t *src2 =
+        (uint16_t *)&pos[(p_prbMapElm->nRBStart * N_SC_PER_PRB) +
+                          fftsize - (nPRBs * 6)];
 
     uint32_t local_src[p_prbMapElm->nRBSize * N_SC_PER_PRB] __attribute__((aligned(64)));
-    memcpy((void *)local_src, (void *)src2, neg_len * 4);
-    memcpy((void *)&local_src[neg_len], (void *)src1, pos_len * 4);
+
+    memcpy(local_src, src2, neg_len * 4);
+    memcpy(&local_src[neg_len], src1, pos_len * 4);
+
+    /* ---------- Compression handling ---------- */
+
+    int16_t payload_len = 0;
     if (p_prbMapElm->compMethod == XRAN_COMPMETHOD_NONE) {
-      payload_len = p_prbMapElm->nRBSize * N_SC_PER_PRB * 4L;
-      /* convert to Network order */
-      // NOTE: ggc 11 knows how to generate AVX2 for this!
+
+      payload_len = p_prbMapElm->nRBSize * N_SC_PER_PRB * 4;
+
+      uint16_t *dst16 = (uint16_t *)dst;
       for (idx = 0; idx < (pos_len + neg_len) * 2; idx++)
-        ((uint16_t *)dst16)[idx] = htons(((uint16_t *)local_src)[idx]);
-    } else {
-      printf("p_prbMapElm->compMethod == %d is not supported\n", p_prbMapElm->compMethod);
-      exit(-1);
+        dst16[idx] = htons(((uint16_t *)local_src)[idx]);
+
     }
+    else if (p_prbMapElm->compMethod == XRAN_COMPMETHOD_BLKFLOAT) {
+
+      payload_len =
+          (3 * p_prbMapElm->iqWidth + 1) * p_prbMapElm->nRBSize;
+
+#if defined(__i386__) || defined(__x86_64__)
+
+      struct xranlib_compress_request  req = {};
+      struct xranlib_compress_response rsp = {};
+
+      req.data_in    = (int16_t *)local_src;
+      req.numRBs     = p_prbMapElm->nRBSize;
+      req.len        = payload_len;
+      req.compMethod = XRAN_COMPMETHOD_BLKFLOAT;
+      req.iqWidth    = p_prbMapElm->iqWidth;
+
+      rsp.data_out = (int8_t *)dst;
+      xranlib_compress_avx512(&req, &rsp);
+
+#elif defined(__arm__) || defined(__aarch64__)
+
+      armral_bfp_compression(
+          p_prbMapElm->iqWidth,
+          p_prbMapElm->nRBSize,
+          (int16_t *)local_src,
+          (int8_t *)dst);
+
+#else
+      AssertFatal(0, "BFP compression not supported on this architecture");
+#endif
+
+    }
+    else {
+      AssertFatal(0, "Unsupported PUSCH compression method %d\n",
+                  p_prbMapElm->compMethod);
+    }
+
+    /* ---------- Section descriptor update ---------- */
 
     p_sec_desc->iq_buffer_offset = RTE_PTR_DIFF(dst, u8dptr);
     p_sec_desc->iq_buffer_len = payload_len;
