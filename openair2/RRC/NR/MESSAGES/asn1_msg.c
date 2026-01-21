@@ -1589,6 +1589,58 @@ byte_array_t do_NR_Paging(const nr_paging_params_t *params)
   return msg;
 }
 
+/** @brief Decode PCCH and fill paging records into nr_paging_params_t array.
+ * @param pcch PCCH SDU as byte_array_t (buffer + length)
+ * @param out_params array of at least NR_PCCH_MAX_PAGING_RECORDS elements to fill
+ * @param out_count on success, number of records written to out_params
+ * @return -1 decode error, 0 success */
+int nr_pcch_decode(const byte_array_t pcch, nr_paging_params_t *out_params, int *out_count)
+{
+  *out_count = 0;
+  NR_PCCH_Message_t *pcch_msg = NULL;
+  asn_dec_rval_t dec_rval = uper_decode_complete(NULL, &asn_DEF_NR_PCCH_Message, (void **)&pcch_msg, pcch.buf, pcch.len);
+
+  if ((dec_rval.code != RC_OK) || (dec_rval.consumed == 0)) {
+    ASN_STRUCT_FREE(asn_DEF_NR_PCCH_Message, pcch_msg);
+    return -1;
+  }
+  if (pcch_msg->message.present != NR_PCCH_MessageType_PR_c1) {
+    ASN_STRUCT_FREE(asn_DEF_NR_PCCH_Message, pcch_msg);
+    return -1;
+  }
+  if (pcch_msg->message.choice.c1->present != NR_PCCH_MessageType__c1_PR_paging) {
+    ASN_STRUCT_FREE(asn_DEF_NR_PCCH_Message, pcch_msg);
+    return -1;
+  }
+
+  NR_Paging_t *paging = pcch_msg->message.choice.c1->choice.paging;
+  if (paging->pagingRecordList == NULL || paging->pagingRecordList->list.count == 0) {
+    ASN_STRUCT_FREE(asn_DEF_NR_PCCH_Message, pcch_msg);
+    return 0;
+  }
+
+  int n = 0;
+  for (int i = 0; i < paging->pagingRecordList->list.count && n < NR_PCCH_MAX_PAGING_RECORDS; i++) {
+    NR_PagingRecord_t *record = paging->pagingRecordList->list.array[i];
+    nr_paging_params_t *p = &out_params[n];
+    p->ue_identity_type = record->ue_Identity.present;
+    p->access_type = (record->accessType != NULL && *record->accessType == NR_PagingRecord__accessType_non3GPP);
+    if (record->ue_Identity.present == NR_PagingUE_Identity_PR_ng_5G_S_TMSI) {
+      BIT_STRING_t *ng_5g_s_tmsi = &record->ue_Identity.choice.ng_5G_S_TMSI;
+      DevAssert(ng_5g_s_tmsi->size >= 6);
+      BUFFER_TO_INT32(ng_5g_s_tmsi->buf + 2, p->ue_identity.m_tmsi);
+    } else if (record->ue_Identity.present == NR_PagingUE_Identity_PR_fullI_RNTI) {
+      BIT_STRING_t *i_rnti = &record->ue_Identity.choice.fullI_RNTI;
+      DevAssert(i_rnti->size == NR_PAGING_FULL_I_RNTI_SIZE);
+      memcpy(p->ue_identity.full_i_rnti, i_rnti->buf, NR_PAGING_FULL_I_RNTI_SIZE);
+    }
+    n++;
+  }
+  *out_count = n;
+  ASN_STRUCT_FREE(asn_DEF_NR_PCCH_Message, pcch_msg);
+  return 0;
+}
+
 /* \brief generate HandoverPreparationInformation to be sent to the DU for
  * handover. Takes uecap_buf in encoded form as (1) this is the form present at
  * the CU already (2) we have to clone this information anyway, so can take it
