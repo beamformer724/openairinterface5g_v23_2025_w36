@@ -36,16 +36,46 @@
 #include "NR_CellGroupConfig.h"
 #include "NR_RLC-Config.h"
 #include "common/ran_context.h"
+#include "common/utils/ds/byte_array.h"
 #include "NR_UL-CCCH-Message.h"
 
 #include "openair2/F1AP/f1ap_du_rrc_message_transfer.h"
 #include "openair2/F1AP/f1ap_ids.h"
 #include "openair3/ocp-gtpu/gtp_itf.h"
 #include <stdint.h>
+#include <string.h>
 
 #include <executables/softmodem-common.h>
 
+#define NR_RLC_PCCH_SDU_MAX 512
+
+typedef struct nr_rlc_pcch_storage {
+  /* PCCH RLC SDU payload (TS 38.331 §8.2); allocated on store, freed on consume. */
+  byte_array_t sdu;
+  /* UE_ID = 5G-S-TMSI mod 1024 for PF/PO (TS 38.304 §7), carried with the SDU. */
+  uint16_t ue_id;
+} nr_rlc_pcch_storage_t;
+
+static nr_rlc_pcch_storage_t nr_rlc_pcch[NR_PCCH_MAX_PAGING_RECORDS];
+static pthread_mutex_t nr_rlc_pcch_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static nr_rlc_ue_manager_t *nr_rlc_ue_manager;
+
+/** Store PCCH SDU and UE_ID for module_id (cell-level, one SDU per module).
+ * Uses dedicated PCCH lock, not UE manager lock. */
+void nr_rlc_pcch_recv_sdu(module_id_t module_id, const byte_array_t *sdu, uint16_t ue_id)
+{
+  DevAssert(sdu);
+  DevAssert(sdu->buf);
+  DevAssert(sdu->len > 0);
+  DevAssert(sdu->len <= NR_RLC_PCCH_SDU_MAX);
+  pthread_mutex_lock(&nr_rlc_pcch_lock);
+  nr_rlc_pcch_storage_t *s = &nr_rlc_pcch[module_id];
+  FREE_AND_ZERO_BYTE_ARRAY(s->sdu);
+  s->sdu = create_byte_array(sdu->len, sdu->buf);
+  s->ue_id = ue_id % 1024;
+  pthread_mutex_unlock(&nr_rlc_pcch_lock);
+}
 
 /* TODO: handle time a bit more properly */
 static pthread_mutex_t nr_rlc_current_time_mutex = PTHREAD_MUTEX_INITIALIZER;

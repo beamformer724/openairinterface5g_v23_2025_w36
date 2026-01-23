@@ -40,4 +40,6 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd);
 
 void dl_rrc_message_transfer(const f1ap_dl_rrc_message_t *dl_rrc);
 
+void nr_mac_handle_paging_pcch(module_id_t module_id, uint32_t m_tmsi, uint16_t ue_id);
+
 #endif /* MAC_RRC_DL_HANDLER_H */

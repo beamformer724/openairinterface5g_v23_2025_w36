@@ -3600,29 +3600,6 @@ void rrc_gNB_generate_RRCRelease(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
 #endif
 }
 
-int rrc_gNB_generate_pcch_msg(sctp_assoc_t assoc_id, const NR_SIB1_t *sib1, uint32_t tmsi, uint8_t paging_drx)
-{
-  uint8_t buffer[NR_RRC_BUF_SIZE];
-
-  (void)sib1;
-  (void)paging_drx;
-
-
-  #if 0
-  /* Create message for PDCP (DLInformationTransfer_t) */
-  int length = do_NR_Paging(instance, buffer, tmsi);
-
-  if (length == -1) {
-    LOG_I(NR_RRC, "do_Paging error\n");
-    return -1;
-  }
-  // TODO, send message to pdcp
-  (void) assoc_id;
-  #endif
-
-  return 0;
-}
-
 /* F1AP UE Context Management Procedures */
 
 /** @brief Fill DRB to Be Setup List for F1 UE Context Setup Request

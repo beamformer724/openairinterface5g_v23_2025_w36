@@ -39,6 +39,8 @@
 
 #include "uper_decoder.h"
 #include "uper_encoder.h"
+#include "openair2/RRC/NR/MESSAGES/asn1_msg.h"
+#include "common/utils/ds/byte_array.h"
 
 // Standarized 5QI values and Default Priority levels as mentioned in 3GPP TS 23.501 Table 5.7.4-1
 const uint64_t qos_fiveqi[26] = {1, 2, 3, 4, 65, 66, 67, 71, 72, 73, 74, 76, 5, 6, 7, 8, 9, 69, 70, 79, 80, 82, 83, 84, 85, 86};
@@ -96,6 +98,26 @@ bool DURecvCb(protocol_ctxt_t *ctxt_pP,
   memcpy(sdu, sdu_buffer_pP, sdu_buffer_sizeP);
   nr_rlc_data_req(ctxt_pP, srb_flagP, rb_idP, muiP, sdu_buffer_sizeP, sdu);
   return true;
+}
+
+/** @brief Build NR RRC Paging PCCH and store as PCCH SDU in RLC */
+void nr_mac_handle_paging_pcch(module_id_t module_id, uint32_t m_tmsi, uint16_t ue_id)
+{
+  nr_paging_params_t params = {
+      .ue_identity_type = NR_PagingUE_Identity_PR_ng_5G_S_TMSI,
+      .ue_identity = {.m_tmsi = m_tmsi},
+      .access_type = false,
+  };
+  byte_array_t msg = do_NR_Paging(&params);
+  if (!msg.buf || msg.len == 0) {
+    LOG_E(NR_MAC, "[gNB %d] PCCH paging: do_NR_Paging failed for m_tmsi=0x%08x\n", module_id, m_tmsi);
+    return;
+  }
+
+  nr_rlc_pcch_recv_sdu(module_id, &msg, ue_id);
+  LOG_I(NR_MAC, "[gNB %d] PCCH SDU to RLC length=%zu UE_ID=%u (m_tmsi=0x%08x)\n", module_id, msg.len, ue_id, m_tmsi);
+
+  free_byte_array(msg);
 }
 
 static bool check_plmn_identity(const plmn_id_t *check_plmn, const plmn_id_t *plmn)
