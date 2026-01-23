@@ -77,6 +77,25 @@ void nr_rlc_pcch_recv_sdu(module_id_t module_id, const byte_array_t *sdu, uint16
   pthread_mutex_unlock(&nr_rlc_pcch_lock);
 }
 
+tbs_size_t nr_mac_rlc_pcch_data_req(module_id_t module_id, tb_size_t tb_size, char *buffer, uint16_t *ue_id_out)
+{
+  DevAssert(buffer);
+  DevAssert(tb_size > 0);
+  DevAssert(ue_id_out);
+  pthread_mutex_lock(&nr_rlc_pcch_lock);
+  nr_rlc_pcch_storage_t *s = &nr_rlc_pcch[module_id];
+  tbs_size_t len = s->sdu.len;
+  if (len == 0 || s->sdu.buf == NULL || len > tb_size) {
+    pthread_mutex_unlock(&nr_rlc_pcch_lock);
+    return 0;
+  }
+  memcpy(buffer, s->sdu.buf, len);
+  *ue_id_out = s->ue_id;
+  FREE_AND_ZERO_BYTE_ARRAY(s->sdu);
+  pthread_mutex_unlock(&nr_rlc_pcch_lock);
+  return len;
+}
+
 /* TODO: handle time a bit more properly */
 static pthread_mutex_t nr_rlc_current_time_mutex = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t nr_rlc_current_time;
