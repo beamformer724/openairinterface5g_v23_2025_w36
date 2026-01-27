@@ -57,7 +57,7 @@
 // Simulator role
 typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
 
-#define MAX_NUM_ANTENNAS_TX 4
+#define MAX_NUM_ANTENNAS_TX NB_ANTENNAS_TX
 #define SAVED_SAMPLES_LEN 256
 
 #define ROLE_CLIENT_STRING "client"
