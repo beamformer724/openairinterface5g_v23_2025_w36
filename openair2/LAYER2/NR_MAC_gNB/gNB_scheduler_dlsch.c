@@ -638,6 +638,31 @@ static int comparator(const void *p, const void *q)
   return 0;
 }
 
+static bool find_first_available_rbs(const uint16_t *vrb_map,
+                                     int bwp_start,
+                                     int bwp_size,
+                                     uint16_t slbitmap,
+                                     int min_rbSize,
+                                     int *rbStart,
+                                     int *rbSize)
+{
+  int start = 0;
+  int stop = bwp_size - 1;
+  while (start < stop && (vrb_map[start + bwp_start] & slbitmap))
+    start++;
+
+  int size = 1;
+  while (start + size <= stop && !(vrb_map[start + size + bwp_start] & slbitmap))
+    size++;
+
+  if (size < min_rbSize)
+    return false;
+
+  *rbStart = start;
+  *rbSize = size;
+  return true;
+}
+
 static void pf_dl(gNB_MAC_INST *mac,
                   post_process_pdsch_t *pp_pdsch,
                   NR_UE_info_t **UE_list,
@@ -816,27 +841,16 @@ static void pf_dl(gNB_MAC_INST *mac,
 
     uint16_t *rballoc_mask = mac->common_channels[CC_id].vrb_map[beam.idx];
     bwp_info_t bwp_info = get_pdsch_bwp_start_size(mac, iterator->UE);
-    int rbStart = 0; // WRT BWP start
-    int rbStop = bwp_info.bwpSize - 1;
     int bwp_start = bwp_info.bwpStart;
-    // Freq-demain allocation
-    while (rbStart < rbStop && (rballoc_mask[rbStart + bwp_start] & slbitmap))
-      rbStart++;
-
-    uint16_t max_rbSize = 1;
-
-    while (rbStart + max_rbSize <= rbStop && !(rballoc_mask[rbStart + max_rbSize + bwp_start] & slbitmap))
-      max_rbSize++;
-
-    if (max_rbSize < min_rbSize) {
+    int rbStart = 0;
+    int max_rbSize = 0;
+    if (!find_first_available_rbs(rballoc_mask, bwp_start, bwp_info.bwpSize, slbitmap, min_rbSize, &rbStart, &max_rbSize)) {
       LOG_D(NR_MAC,
-            "(%d.%d) Cannot schedule RNTI %04x, rbStart %d, rbSize %d, rbStop %d\n",
+            "(%d.%d) Cannot schedule RNTI %04x, no contiguous block >= %d RBs\n",
             frame,
             slot,
             rnti,
-            rbStart,
-            max_rbSize,
-            rbStop);
+            min_rbSize);
       reset_beam_status(&mac->beam_info, frame, slot, iterator->UE->UE_beam_index, slots_per_frame, beam.new_beam);
       iterator++;
       continue;
@@ -1040,6 +1054,245 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
   return pdsch_pdu;
 }
 
+static NR_UE_harq_t *setup_dl_harq_process(NR_UE_sched_ctrl_t *sched_ctrl,
+                                            NR_sched_pdsch_t *sched_pdsch,
+                                            rnti_t rnti)
+{
+  int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
+
+  if (current_harq_pid < 0) {
+    /* PP has not selected a specific HARQ Process, get a new one */
+    current_harq_pid = sched_ctrl->available_dl_harq.head;
+    AssertFatal(current_harq_pid >= 0,
+                "no free HARQ process available for UE %04x\n",
+                rnti);
+    remove_front_nr_list(&sched_ctrl->available_dl_harq);
+    sched_pdsch->dl_harq_pid = current_harq_pid;
+  } else {
+    /* PP selected a specific HARQ process. Check whether it will be a new
+     * transmission or a retransmission, and remove from the corresponding
+     * list */
+    if (sched_ctrl->harq_processes[current_harq_pid].round == 0)
+      remove_nr_list(&sched_ctrl->available_dl_harq, current_harq_pid);
+    else
+      remove_nr_list(&sched_ctrl->retrans_dl_harq, current_harq_pid);
+  }
+
+  NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
+  DevAssert(!harq->is_waiting);
+  if (sched_pdsch->pucch_allocation < 0) {
+    finish_nr_dl_harq(sched_ctrl, current_harq_pid);
+  } else {
+    NR_sched_pucch_t *pucch = &sched_ctrl->sched_pucch[sched_pdsch->pucch_allocation];
+    add_tail_nr_list(&sched_ctrl->feedback_dl_harq, current_harq_pid);
+    harq->feedback_frame = pucch->frame;
+    harq->feedback_slot = pucch->ul_slot;
+    harq->is_waiting = true;
+  }
+  return harq;
+}
+
+static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
+                                NR_UE_info_t *UE,
+                                NR_UE_harq_t *harq,
+                                NR_sched_pdsch_t *sched_pdsch,
+                                frame_t frame,
+                                slot_t slot)
+{
+  const int module_id = mac->Mod_id;
+  const int CC_id = 0;
+  const rnti_t rnti = UE->rnti;
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  const int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
+  const uint32_t TBS = sched_pdsch->tb_size;
+
+  if (harq->round != 0) { /* retransmission */
+    /* we do not have to do anything, since we do not require to get data
+     * from RLC or encode MAC CEs. The TX_req structure is filled below
+     * or copy data to FAPI structures */
+    LOG_D(NR_MAC,
+          "%d.%2d DL retransmission RNTI %04x HARQ PID %d round %d NDI %d\n",
+          frame,
+          slot,
+          rnti,
+          current_harq_pid,
+          harq->round,
+          harq->ndi);
+    if (!get_softmodem_params()->phy_test)
+      AssertFatal(harq->sched_pdsch.tb_size == TBS,
+                  "UE %04x mismatch between scheduled TBS and buffered TB for HARQ PID %d\n",
+                  UE->rnti,
+                  current_harq_pid);
+    else if (harq->sched_pdsch.tb_size != TBS)
+      LOG_E(NR_MAC,
+            "Mismatch between scheduled TBS and buffered TB for HARQ PID %d. No RTX control in phy-test mode. "
+            "Possible causes: presence of CSI-RS or DLSCH scheduled in the mixed slot.\n",
+            current_harq_pid);
+    T(T_GNB_MAC_RETRANSMISSION_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
+      T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_INT(harq->round), T_BUFFER(harq->transportBlock.buf, TBS));
+    UE->mac_stats.dl.total_rbs_retx += sched_pdsch->rbSize;
+    mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
+  } else { /* initial transmission */
+    LOG_D(NR_MAC, "Initial HARQ transmission in %d.%d\n", frame, slot);
+    // Flag HARQ process to start TCI timer at ACK
+    harq->start_tci_timer = sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled;
+    uint8_t *buf = allocate_transportBlock_buffer(&harq->transportBlock, TBS);
+    /* first, write all CEs that might be there */
+    int written = nr_write_ce_dlsch_pdu(module_id,
+                                        sched_ctrl,
+                                        (unsigned char *)buf,
+                                        255, // no drx
+                                        NULL); // contention res id
+    buf += written;
+    uint8_t *bufEnd = buf + TBS - written;
+    DevAssert(TBS > written);
+    int dlsch_total_bytes = 0;
+    /* next, get RLC data */
+    start_meas(&mac->rlc_data_req);
+    int sdus = 0;
+
+    if (sched_ctrl->num_total_bytes > 0) {
+      /* loop over all activated logical channels */
+      for (int i = 0; i < seq_arr_size(&sched_ctrl->lc_config); ++i) {
+        const nr_lc_config_t *c = seq_arr_at(&sched_ctrl->lc_config, i);
+        const int lcid = c->lcid;
+
+        if (sched_ctrl->rlc_status[lcid].bytes_in_buffer == 0)
+          continue; // no data for this LC        tbs_size_t len = 0;
+
+        int lcid_bytes=0;
+        while (bufEnd-buf > sizeof(NR_MAC_SUBHEADER_LONG) + 1 ) {
+          // we do not know how much data we will get from RLC, i.e., whether it
+          // will be longer than 256B or not. Therefore, reserve space for long header, then
+          // fetch data, then fill real length
+          NR_MAC_SUBHEADER_LONG *header = (NR_MAC_SUBHEADER_LONG *) buf;
+          /* limit requested number of bytes to what preprocessor specified, or
+           * such that TBS is full */
+          const rlc_buffer_occupancy_t ndata = min(sched_ctrl->rlc_status[lcid].bytes_in_buffer,
+                                                   bufEnd-buf-sizeof(NR_MAC_SUBHEADER_LONG));
+          tbs_size_t len = nr_mac_rlc_data_req(module_id,
+                                               rnti,
+                                               true,
+                                               lcid,
+                                               ndata,
+                                               (char *)buf+sizeof(NR_MAC_SUBHEADER_LONG));
+          LOG_D(NR_MAC,
+                "%4d.%2d RNTI %04x: %d bytes from %s %d (ndata %d, remaining size %ld)\n",
+                frame,
+                slot,
+                rnti,
+                len,
+                lcid < 4 ? "DCCH" : "DTCH",
+                lcid,
+                ndata,
+                bufEnd-buf-sizeof(NR_MAC_SUBHEADER_LONG));
+
+          if (len == 0)
+            break;
+
+          T(T_GNB_MAC_LCID_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(lcid), T_INT(len * 8), T_INT(nr_rlc_tx_list_occupancy(rnti, lcid)));
+          header->R = 0;
+          header->F = 1;
+          header->LCID = lcid;
+          header->L = htons(len);
+          buf += len+sizeof(NR_MAC_SUBHEADER_LONG);
+          dlsch_total_bytes += len;
+          lcid_bytes += len;
+          sdus += 1;
+        }
+
+        UE->mac_stats.dl.lc_bytes[lcid] += lcid_bytes;
+      }
+    } else if (get_softmodem_params()->phy_test || get_softmodem_params()->do_ra) {
+      /* we will need the large header, phy-test typically allocates all
+       * resources and fills to the last byte below */
+      LOG_D(NR_MAC, "Configuring DL_TX in %d.%d: TBS %d of random data\n", frame, slot, TBS);
+
+      if (bufEnd-buf > sizeof(NR_MAC_SUBHEADER_LONG) ) {
+        NR_MAC_SUBHEADER_LONG *header = (NR_MAC_SUBHEADER_LONG *) buf;
+        // fill dlsch_buffer with random data
+        header->R = 0;
+        header->F = 1;
+        header->LCID = DL_SCH_LCID_PADDING;
+        buf += sizeof(NR_MAC_SUBHEADER_LONG);
+        header->L = htons(bufEnd-buf);
+
+        for (; ((intptr_t)buf) % 4; buf++)
+          *buf = lrand48() & 0xff;
+        for (; buf < bufEnd - 3; buf += 4) {
+          uint32_t *buf32 = (uint32_t *)buf;
+          *buf32 = lrand48();
+        }
+        for (; buf < bufEnd; buf++)
+          *buf = lrand48() & 0xff;
+        sdus +=1;
+      }
+    }
+
+    stop_meas(&mac->rlc_data_req);
+
+    // Add padding header and zero rest out if there is space left
+    if (bufEnd-buf > 0) {
+      NR_MAC_SUBHEADER_FIXED *padding = (NR_MAC_SUBHEADER_FIXED *) buf;
+      padding->R = 0;
+      padding->LCID = DL_SCH_LCID_PADDING;
+      buf += 1;
+      memset(buf,0,bufEnd-buf);
+      buf=bufEnd;
+    }
+
+    UE->mac_stats.dl.total_bytes += TBS;
+    UE->mac_stats.dl.current_bytes = TBS;
+    UE->mac_stats.dl.total_rbs += sched_pdsch->rbSize;
+    UE->mac_stats.dl.num_mac_sdu += sdus;
+    UE->mac_stats.dl.current_rbs = sched_pdsch->rbSize;
+    UE->mac_stats.dl.total_sdu_bytes += dlsch_total_bytes;
+    mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
+
+    /* save retransmission information */
+    harq->sched_pdsch = *sched_pdsch;
+    /* save which time allocation has been used, to be used on
+     * retransmissions */
+    harq->sched_pdsch.time_domain_allocation = sched_pdsch->time_domain_allocation;
+
+    // reset TCI state
+    if (sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled)
+      sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled = false;
+
+
+    // ta command is sent, values are reset
+    if (sched_ctrl->ta_apply) {
+      sched_ctrl->ta_apply = false;
+      sched_ctrl->ta_update = 31;
+      sched_ctrl->ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
+      LOG_D(NR_MAC, "%d.%2d UE %04x TA scheduled, setting next TA frame to %d\n", frame, slot, UE->rnti, sched_ctrl->ta_frame);
+    }
+
+    T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
+      T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_BUFFER(harq->transportBlock.buf, TBS));
+    T(T_GNB_MAC_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(sched_pdsch->mcs), T_INT(TBS));
+  }
+}
+
+static void fill_dl_tx_request(post_process_pdsch_t *pdsch,
+                               NR_UE_harq_t *harq,
+                               int pduindex,
+                               uint32_t TBS,
+                               frame_t frame,
+                               slot_t slot)
+{
+  const int ntx_req = pdsch->TX_req->Number_of_PDUs;
+  nfapi_nr_pdu_t *tx_req = &pdsch->TX_req->pdu_list[ntx_req];
+  tx_req->PDU_index  = pduindex;
+  tx_req->num_TLV = 1;
+  tx_req->TLVs[0].length = TBS;
+  tx_req->PDU_length = compute_PDU_length(tx_req->num_TLV, tx_req->TLVs[0].length);
+  memcpy(tx_req->TLVs[0].value.direct, harq->transportBlock.buf, TBS);
+  pdsch->TX_req->Number_of_PDUs++;
+  pdsch->TX_req->SFN = frame;
+  pdsch->TX_req->Slot = slot;
+}
+
 void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE_info_t *UE, NR_sched_pdsch_t *sched_pdsch)
 {
   int CC_id = 0;
@@ -1056,40 +1309,13 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE
   /* POST processing */
   const uint8_t nrOfLayers = sched_pdsch->nrOfLayers;
   const uint32_t TBS = sched_pdsch->tb_size;
+
+  NR_UE_harq_t *harq = setup_dl_harq_process(sched_ctrl, sched_pdsch, rnti);
   int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
-
-  if (current_harq_pid < 0) {
-    /* PP has not selected a specific HARQ Process, get a new one */
-    current_harq_pid = sched_ctrl->available_dl_harq.head;
-    AssertFatal(current_harq_pid >= 0,
-                "no free HARQ process available for UE %04x\n",
-                UE->rnti);
-    remove_front_nr_list(&sched_ctrl->available_dl_harq);
-    sched_pdsch->dl_harq_pid = current_harq_pid;
-  } else {
-    /* PP selected a specific HARQ process. Check whether it will be a new
-     * transmission or a retransmission, and remove from the corresponding
-     * list */
-    if (sched_ctrl->harq_processes[current_harq_pid].round == 0)
-      remove_nr_list(&sched_ctrl->available_dl_harq, current_harq_pid);
-    else
-      remove_nr_list(&sched_ctrl->retrans_dl_harq, current_harq_pid);
-  }
-
   NR_tda_info_t *tda_info = &sched_pdsch->tda_info;
   NR_pdsch_dmrs_t *dmrs_parms = &sched_pdsch->dmrs_parms;
-  NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
-  NR_sched_pucch_t *pucch = NULL;
-  DevAssert(!harq->is_waiting);
-  if (sched_pdsch->pucch_allocation < 0) {
-    finish_nr_dl_harq(sched_ctrl, current_harq_pid);
-  } else {
-    pucch = &sched_ctrl->sched_pucch[sched_pdsch->pucch_allocation];
-    add_tail_nr_list(&sched_ctrl->feedback_dl_harq, current_harq_pid);
-    harq->feedback_frame = pucch->frame;
-    harq->feedback_slot = pucch->ul_slot;
-    harq->is_waiting = true;
-  }
+  NR_sched_pucch_t *pucch = sched_pdsch->pucch_allocation >= 0
+                           ? &sched_ctrl->sched_pucch[sched_pdsch->pucch_allocation] : NULL;
   UE->mac_stats.dl.rounds[harq->round]++;
   LOG_D(NR_MAC,
         "%4d.%2d [DLSCH/PDSCH/PUCCH] RNTI %04x DCI L %d start %3d RBs %3d startSymbol %2d nb_symbol %2d dmrspos %x MCS %2d nrOfLayers %d TBS %4d HARQ PID %2d round %d RV %d NDI %d dl_data_to_ULACK %d (%d.%d) PUCCH allocation %d TPC %d\n",
@@ -1239,183 +1465,8 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE
         pdcch_pdu->StartSymbolIndex,
         pdcch_pdu->DurationSymbols);
 
-  if (harq->round != 0) { /* retransmission */
-    /* we do not have to do anything, since we do not require to get data
-     * from RLC or encode MAC CEs. The TX_req structure is filled below
-     * or copy data to FAPI structures */
-    LOG_D(NR_MAC,
-          "%d.%2d DL retransmission RNTI %04x HARQ PID %d round %d NDI %d\n",
-          frame,
-          slot,
-          rnti,
-          current_harq_pid,
-          harq->round,
-          harq->ndi);
-    if (!get_softmodem_params()->phy_test)
-      AssertFatal(harq->sched_pdsch.tb_size == TBS,
-                  "UE %04x mismatch between scheduled TBS and buffered TB for HARQ PID %d\n",
-                  UE->rnti,
-                  current_harq_pid);
-    else if (harq->sched_pdsch.tb_size != TBS)
-      LOG_E(NR_MAC,
-            "Mismatch between scheduled TBS and buffered TB for HARQ PID %d. No RTX control in phy-test mode. "
-            "Possible causes: presence of CSI-RS or DLSCH scheduled in the mixed slot.\n",
-            current_harq_pid);
-    T(T_GNB_MAC_RETRANSMISSION_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
-      T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_INT(harq->round), T_BUFFER(harq->transportBlock.buf, TBS));
-    UE->mac_stats.dl.total_rbs_retx += sched_pdsch->rbSize;
-    nr_mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
-  } else { /* initial transmission */
-    LOG_D(NR_MAC, "Initial HARQ transmission in %d.%d\n", frame, slot);
-    // Flag HARQ process to start TCI timer at ACK
-    harq->start_tci_timer = sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled;
-    uint8_t *buf = allocate_transportBlock_buffer(&harq->transportBlock, TBS);
-    /* first, write all CEs that might be there */
-    int written = nr_write_ce_dlsch_pdu(module_id,
-                                        sched_ctrl,
-                                        (unsigned char *)buf,
-                                        255, // no drx
-                                        NULL); // contention res id
-    buf += written;
-    uint8_t *bufEnd = buf + TBS - written;
-    DevAssert(TBS > written);
-    int dlsch_total_bytes = 0;
-    /* next, get RLC data */
-    start_meas(&nr_mac->rlc_data_req);
-    int sdus = 0;
-
-    if (sched_ctrl->num_total_bytes > 0) {
-      /* loop over all activated logical channels */
-      for (int i = 0; i < seq_arr_size(&sched_ctrl->lc_config); ++i) {
-        const nr_lc_config_t *c = seq_arr_at(&sched_ctrl->lc_config, i);
-        const int lcid = c->lcid;
-
-        if (sched_ctrl->rlc_status[lcid].bytes_in_buffer == 0)
-          continue; // no data for this LC        tbs_size_t len = 0;
-
-        int lcid_bytes=0;
-        while (bufEnd-buf > sizeof(NR_MAC_SUBHEADER_LONG) + 1 ) {
-          // we do not know how much data we will get from RLC, i.e., whether it
-          // will be longer than 256B or not. Therefore, reserve space for long header, then
-          // fetch data, then fill real length
-          NR_MAC_SUBHEADER_LONG *header = (NR_MAC_SUBHEADER_LONG *) buf;
-          /* limit requested number of bytes to what preprocessor specified, or
-           * such that TBS is full */
-          const rlc_buffer_occupancy_t ndata = min(sched_ctrl->rlc_status[lcid].bytes_in_buffer,
-                                                   bufEnd-buf-sizeof(NR_MAC_SUBHEADER_LONG));
-          tbs_size_t len = nr_mac_rlc_data_req(module_id,
-                                               rnti,
-                                               true,
-                                               lcid,
-                                               ndata,
-                                               (char *)buf+sizeof(NR_MAC_SUBHEADER_LONG));
-          LOG_D(NR_MAC,
-                "%4d.%2d RNTI %04x: %d bytes from %s %d (ndata %d, remaining size %ld)\n",
-                frame,
-                slot,
-                rnti,
-                len,
-                lcid < 4 ? "DCCH" : "DTCH",
-                lcid,
-                ndata,
-                bufEnd-buf-sizeof(NR_MAC_SUBHEADER_LONG));
-
-          if (len == 0)
-            break;
-
-          T(T_GNB_MAC_LCID_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(lcid), T_INT(len * 8), T_INT(nr_rlc_tx_list_occupancy(rnti, lcid)));
-          header->R = 0;
-          header->F = 1;
-          header->LCID = lcid;
-          header->L = htons(len);
-          buf += len+sizeof(NR_MAC_SUBHEADER_LONG);
-          dlsch_total_bytes += len;
-          lcid_bytes += len;
-          sdus += 1;
-        }
-
-        UE->mac_stats.dl.lc_bytes[lcid] += lcid_bytes;
-      }
-    } else if (get_softmodem_params()->phy_test || get_softmodem_params()->do_ra) {
-      /* we will need the large header, phy-test typically allocates all
-       * resources and fills to the last byte below */
-      LOG_D(NR_MAC, "Configuring DL_TX in %d.%d: TBS %d of random data\n", frame, slot, TBS);
-
-      if (bufEnd-buf > sizeof(NR_MAC_SUBHEADER_LONG) ) {
-        NR_MAC_SUBHEADER_LONG *header = (NR_MAC_SUBHEADER_LONG *) buf;
-        // fill dlsch_buffer with random data
-        header->R = 0;
-        header->F = 1;
-        header->LCID = DL_SCH_LCID_PADDING;
-        buf += sizeof(NR_MAC_SUBHEADER_LONG);
-        header->L = htons(bufEnd-buf);
-
-        for (; ((intptr_t)buf) % 4; buf++)
-          *buf = lrand48() & 0xff;
-        for (; buf < bufEnd - 3; buf += 4) {
-          uint32_t *buf32 = (uint32_t *)buf;
-          *buf32 = lrand48();
-        }
-        for (; buf < bufEnd; buf++)
-          *buf = lrand48() & 0xff;
-        sdus +=1;
-      }
-    }
-
-    stop_meas(&nr_mac->rlc_data_req);
-
-    // Add padding header and zero rest out if there is space left
-    if (bufEnd-buf > 0) {
-      NR_MAC_SUBHEADER_FIXED *padding = (NR_MAC_SUBHEADER_FIXED *) buf;
-      padding->R = 0;
-      padding->LCID = DL_SCH_LCID_PADDING;
-      buf += 1;
-      memset(buf,0,bufEnd-buf);
-      buf=bufEnd;
-    }
-
-    UE->mac_stats.dl.total_bytes += TBS;
-    UE->mac_stats.dl.current_bytes = TBS;
-    UE->mac_stats.dl.total_rbs += sched_pdsch->rbSize;
-    UE->mac_stats.dl.num_mac_sdu += sdus;
-    UE->mac_stats.dl.current_rbs = sched_pdsch->rbSize;
-    UE->mac_stats.dl.total_sdu_bytes += dlsch_total_bytes;
-    nr_mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
-
-    /* save retransmission information */
-    harq->sched_pdsch = *sched_pdsch;
-    /* save which time allocation has been used, to be used on
-     * retransmissions */
-    harq->sched_pdsch.time_domain_allocation = sched_pdsch->time_domain_allocation;
-
-    // reset TCI state
-    if (sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled)
-      sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.is_scheduled = false;
-
-
-    // ta command is sent, values are reset
-    if (sched_ctrl->ta_apply) {
-      sched_ctrl->ta_apply = false;
-      sched_ctrl->ta_update = 31;
-      sched_ctrl->ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
-      LOG_D(NR_MAC, "%d.%2d UE %04x TA scheduled, setting next TA frame to %d\n", frame, slot, UE->rnti, sched_ctrl->ta_frame);
-    }
-
-    T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
-      T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_BUFFER(harq->transportBlock.buf, TBS));
-    T(T_GNB_MAC_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(sched_pdsch->mcs), T_INT(TBS));
-  }
-
-  const int ntx_req = pdsch->TX_req->Number_of_PDUs;
-  nfapi_nr_pdu_t *tx_req = &pdsch->TX_req->pdu_list[ntx_req];
-  tx_req->PDU_index  = pduindex;
-  tx_req->num_TLV = 1;
-  tx_req->TLVs[0].length = TBS;
-  tx_req->PDU_length = compute_PDU_length(tx_req->num_TLV, tx_req->TLVs[0].length);
-  memcpy(tx_req->TLVs[0].value.direct, harq->transportBlock.buf, TBS);
-  pdsch->TX_req->Number_of_PDUs++;
-  pdsch->TX_req->SFN = frame;
-  pdsch->TX_req->Slot = slot;
+  generate_dl_mac_pdu(nr_mac, UE, harq, sched_pdsch, frame, slot);
+  fill_dl_tx_request(pdsch, harq, pduindex, TBS, frame, slot);
 }
 
 void nr_schedule_ue_spec(module_id_t module_id,
