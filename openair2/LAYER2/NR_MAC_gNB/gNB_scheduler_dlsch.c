@@ -670,10 +670,13 @@ static void pf_dl(gNB_MAC_INST *mac,
     /* get the PID of a HARQ process awaiting retrnasmission, or -1 otherwise */
     int harq_pid = sched_ctrl->retrans_dl_harq.head;
 
-    /* Calculate Throughput */
-    const float a = 0.01f;
-    const uint32_t b = stats->current_bytes;
-    UE->dl_thr_ue = (1 - a) * UE->dl_thr_ue + a * b;
+    /* Update goodput once per frame (10ms), using total_sdu_bytes delta */
+    if (frame != stats->last_goodput_frame) {
+      double goodput_bps = (double)(stats->total_sdu_bytes - stats->prev_sdu_bytes) * 800.0;
+      UE->dl_thr_ue = (1 - 0.1f) * UE->dl_thr_ue + 0.1f * (float)goodput_bps;
+      stats->prev_sdu_bytes = stats->total_sdu_bytes;
+      stats->last_goodput_frame = frame;
+    }
 
     stats->current_bytes = 0;
     stats->current_rbs = 0;
@@ -743,11 +746,10 @@ static void pf_dl(gNB_MAC_INST *mac,
                                     0 /* tb_scaling */,
                                     l) >> 3;
       float coeff_ue = (float) tbs / UE->dl_thr_ue;
-      LOG_D(NR_MAC, "[UE %04x][%4d.%2d] b %d, thr_ue %f, tbs %d, coeff_ue %f\n",
+      LOG_D(NR_MAC, "[UE %04x][%4d.%2d] thr_ue %f, tbs %d, coeff_ue %f\n",
             UE->rnti,
             frame,
             slot,
-            b,
             UE->dl_thr_ue,
             tbs,
             coeff_ue);
