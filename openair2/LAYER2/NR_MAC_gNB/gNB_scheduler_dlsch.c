@@ -663,6 +663,296 @@ static bool find_first_available_rbs(const uint16_t *vrb_map,
   return true;
 }
 
+// Find the largest contiguous block of free RBs in VRB map.
+// Returns true if any free RBs found, with rbStart and rbSize set.
+static bool find_largest_free_block(const uint16_t *vrb_map,
+                                    int bwp_start,
+                                    int bwp_size,
+                                    uint16_t slbitmap,
+                                    int *rbStart,
+                                    int *rbSize)
+{
+  int best_start = -1;
+  int best_size = 0;
+  int cur_start = -1;
+  int cur_size = 0;
+
+  for (int rb = 0; rb < bwp_size; rb++) {
+    if (!(vrb_map[rb + bwp_start] & slbitmap)) {
+      if (cur_start < 0)
+        cur_start = rb;
+      cur_size++;
+    } else {
+      if (cur_size > best_size) {
+        best_start = cur_start;
+        best_size = cur_size;
+      }
+      cur_start = -1;
+      cur_size = 0;
+    }
+  }
+  if (cur_size > best_size) {
+    best_start = cur_start;
+    best_size = cur_size;
+  }
+
+  if (best_size == 0)
+    return false;
+
+  *rbStart = best_start;
+  *rbSize = best_size;
+  return true;
+}
+
+int collect_dl_candidates(gNB_MAC_INST *mac,
+                          NR_UE_info_t **UE_list,
+                          nr_dl_candidate_t *candidates,
+                          int max_candidates,
+                          frame_t frame,
+                          slot_t slot)
+{
+  int n = 0;
+
+  UE_iterator(UE_list, UE) {
+    if (n >= max_candidates)
+      break;
+
+    if (!nr_mac_ue_is_active(UE))
+      continue;
+
+    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+    NR_UE_DL_BWP_t *current_BWP = &UE->current_DL_BWP;
+    NR_mac_dir_stats_t *stats = &UE->mac_stats.dl;
+
+    /* Update goodput once per frame (10ms) */
+    if (frame != stats->last_goodput_frame) {
+      double goodput_bps = (double)(stats->total_sdu_bytes - stats->prev_sdu_bytes) * 800.0;
+      UE->dl_thr_ue = (1 - 0.1f) * UE->dl_thr_ue + 0.1f * (float)goodput_bps;
+      stats->prev_sdu_bytes = stats->total_sdu_bytes;
+      stats->last_goodput_frame = frame;
+    }
+    stats->current_bytes = 0;
+    stats->current_rbs = 0;
+
+    /* Check TA */
+    if (frame == sched_ctrl->ta_frame)
+      sched_ctrl->ta_apply = true;
+
+    int harq_pid = sched_ctrl->retrans_dl_harq.head;
+    const NR_bler_options_t *bo = &mac->dl_bler;
+    bwp_info_t bwp_info = get_pdsch_bwp_start_size(mac, UE);
+    int nrOfLayers = get_dl_nrOfLayers(sched_ctrl, current_BWP->dci_format);
+    const int max_mcs_table = current_BWP->mcsTableIdx == 1 ? 27 : 28;
+    const int max_mcs = min(sched_ctrl->dl_max_mcs, min(max_mcs_table, bo->max_mcs));
+
+    if (harq_pid >= 0) {
+      /* retransmission candidate */
+      const NR_UE_harq_t *harq = &sched_ctrl->harq_processes[harq_pid];
+      candidates[n++] = (nr_dl_candidate_t){
+        .UE = UE,
+        .is_retx = true,
+        .retx_harq_pid = harq_pid,
+        .retx_rbSize = harq->sched_pdsch.rbSize,
+        .avg_throughput = UE->dl_thr_ue,
+        .bler = sched_ctrl->dl_bler_stats.bler,
+        .current_mcs = harq->sched_pdsch.mcs,
+        .max_mcs = max_mcs,
+        .mcs_table = current_BWP->mcsTableIdx,
+        .nrOfLayers = nrOfLayers,
+        .beam_index = UE->UE_beam_index,
+        .alloc_beam_idx = -1,
+        .bwp_start = bwp_info.bwpStart,
+        .bwp_size = bwp_info.bwpSize,
+      };
+    } else {
+      /* new transmission candidate */
+      if (sched_ctrl->available_dl_harq.head < 0)
+        continue;
+
+      update_dlsch_buffer(frame, slot, UE);
+
+      if (!dlsch_to_schedule(sched_ctrl, frame))
+        continue;
+
+      /* Update BLER stats (tracking only — MCS adaptation is the policy's job) */
+      bool bler_updated = update_dl_bler_stats(bo, stats, &sched_ctrl->dl_bler_stats, frame);
+
+      candidates[n++] = (nr_dl_candidate_t){
+        .UE = UE,
+        .is_retx = false,
+        .retx_harq_pid = -1,
+        .pending_bytes = sched_ctrl->num_total_bytes,
+        .avg_throughput = UE->dl_thr_ue,
+        .bler = sched_ctrl->dl_bler_stats.bler,
+        .current_mcs = min(sched_ctrl->dl_bler_stats.mcs, max_mcs),
+        .max_mcs = max_mcs,
+        .last_num_sched = sched_ctrl->dl_bler_stats.last_num_sched,
+        .bler_updated = bler_updated,
+        .mcs_table = current_BWP->mcsTableIdx,
+        .nrOfLayers = nrOfLayers,
+        .beam_index = UE->UE_beam_index,
+        .alloc_beam_idx = -1,
+        .bwp_start = bwp_info.bwpStart,
+        .bwp_size = bwp_info.bwpSize,
+      };
+    }
+  }
+
+  return n;
+}
+
+int nr_dl_beam_alloc_default(NR_beam_info_t *beam_info,
+                             nr_dl_candidate_t *candidates,
+                             int n_candidates,
+                             frame_t frame, slot_t slot,
+                             int slots_per_frame)
+{
+  int out = 0;
+  for (int i = 0; i < n_candidates; i++) {
+    NR_beam_alloc_t beam = beam_allocation_procedure(beam_info, frame, slot,
+                                                     candidates[i].beam_index,
+                                                     slots_per_frame);
+    if (beam.idx < 0)
+      continue;
+
+    candidates[i].alloc_beam_idx = beam.idx;
+    if (out != i)
+      candidates[out] = candidates[i];
+    out++;
+  }
+  return out;
+}
+
+// Adapt MCS based on flat BLER data from the candidate.
+// Called by the policy — works entirely on scalar fields, no UE pointer access.
+static int adapt_mcs(const nr_dl_sched_params_t *params,
+                     const nr_dl_candidate_t *cand)
+{
+  int mcs = cand->current_mcs;
+  if (cand->bler_updated) {
+    if (cand->bler < params->bler_lower && mcs < cand->max_mcs && cand->last_num_sched > 3)
+      mcs++;
+    else if (cand->bler > params->bler_upper || cand->last_num_sched <= 3)
+      mcs--;
+    mcs = max(params->min_mcs, min(mcs, cand->max_mcs));
+  }
+  return mcs;
+}
+
+void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
+                             const nr_dl_candidate_t *candidates,
+                             nr_dl_alloc_t *allocs,
+                             int n_candidates)
+{
+  const int min_rbSize = 5;
+
+  /* Initialize: adapt MCS for non-retx candidates, default all to not scheduled */
+  for (int i = 0; i < n_candidates; i++) {
+    allocs[i].scheduled = false;
+    allocs[i].mcs = candidates[i].is_retx ? candidates[i].current_mcs
+                                          : adapt_mcs(params, &candidates[i]);
+  }
+
+  /* Phase 1: HARQ retransmissions (highest priority, exact RBs) */
+  for (int i = 0; i < n_candidates; i++) {
+    if (!candidates[i].is_retx)
+      continue;
+
+    int needed_rbs = candidates[i].retx_rbSize;
+    int rbStart, rbSize;
+    if (!find_first_available_rbs(params->vrb_map, candidates[i].bwp_start,
+                                  candidates[i].bwp_size, params->slbitmap,
+                                  needed_rbs, &rbStart, &rbSize))
+      continue;
+
+    allocs[i].scheduled = true;
+    allocs[i].rbStart = rbStart;
+    allocs[i].rbSize = needed_rbs;
+    allocs[i].mcs = candidates[i].current_mcs;
+
+    for (int rb = 0; rb < needed_rbs; rb++)
+      params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
+  }
+
+  /* Phase 2: No-data UEs (TA command or beam switch MAC CE, no RLC data) */
+  for (int i = 0; i < n_candidates; i++) {
+    if (candidates[i].is_retx || candidates[i].pending_bytes > 0)
+      continue;
+
+    int rbStart, rbSize;
+    if (!find_first_available_rbs(params->vrb_map, candidates[i].bwp_start,
+                                  candidates[i].bwp_size, params->slbitmap,
+                                  min_rbSize, &rbStart, &rbSize))
+      continue;
+
+    allocs[i].scheduled = true;
+    allocs[i].rbStart = rbStart;
+    allocs[i].rbSize = min_rbSize;
+
+    for (int rb = 0; rb < min_rbSize; rb++)
+      params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
+  }
+
+  /* Phase 3: New data UEs — PF priority, largest free block */
+  typedef struct { float weight; int idx; } pf_entry_t;
+  pf_entry_t entries[MAX_MOBILES_PER_GNB];
+  int n_new = 0;
+
+  for (int i = 0; i < n_candidates; i++) {
+    if (candidates[i].is_retx || candidates[i].pending_bytes == 0)
+      continue;
+
+    int mcs = allocs[i].mcs;
+    uint8_t Qm = nr_get_Qm_dl(mcs, candidates[i].mcs_table);
+    uint16_t R = nr_get_code_rate_dl(mcs, candidates[i].mcs_table);
+    /* Approximate TBS per RB for PF weight — exact symbols/DMRS don't matter
+       since all UEs use the same approximation, only the ratio counts */
+    uint32_t tbs_per_rb = nr_compute_tbs(Qm, R, 1, 10, 0, 0, 0,
+                                         candidates[i].nrOfLayers) >> 3;
+
+    float weight;
+    if (candidates[i].avg_throughput < 1e-6f)
+      weight = (float)tbs_per_rb * 1e6f;
+    else
+      weight = (float)tbs_per_rb / candidates[i].avg_throughput;
+
+    entries[n_new].weight = weight;
+    entries[n_new].idx = i;
+    n_new++;
+  }
+
+  /* Sort by PF weight descending (insertion sort, n_new is small) */
+  for (int i = 1; i < n_new; i++) {
+    pf_entry_t key = entries[i];
+    int j = i - 1;
+    while (j >= 0 && entries[j].weight < key.weight) {
+      entries[j + 1] = entries[j];
+      j--;
+    }
+    entries[j + 1] = key;
+  }
+
+  /* Allocate in priority order: give each UE the largest free block */
+  for (int e = 0; e < n_new; e++) {
+    int i = entries[e].idx;
+    int rbStart, rbSize;
+    if (!find_largest_free_block(params->vrb_map, candidates[i].bwp_start,
+                                 candidates[i].bwp_size, params->slbitmap,
+                                 &rbStart, &rbSize))
+      continue;
+
+    if (rbSize < min_rbSize)
+      continue;
+
+    allocs[i].scheduled = true;
+    allocs[i].rbStart = rbStart;
+    allocs[i].rbSize = rbSize;
+
+    for (int rb = 0; rb < rbSize; rb++)
+      params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
+  }
+}
+
 static void pf_dl(gNB_MAC_INST *mac,
                   post_process_pdsch_t *pp_pdsch,
                   NR_UE_info_t **UE_list,
