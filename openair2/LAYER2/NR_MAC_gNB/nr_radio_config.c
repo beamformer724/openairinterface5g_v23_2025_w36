@@ -754,7 +754,8 @@ static struct NR_SRS_Resource__resourceType__periodic *configure_periodic_srs(co
 static NR_SRS_ResourceSet_t *get_srs_resourceset(const int resset_id,
                                                  const int res_id,
                                                  const long usage,
-                                                 const int minRXTXTIME,
+                                                 const int offset,
+                                                 const int trig_state,
                                                  nr_srs_type_t do_srs)
 {
   NR_SRS_ResourceSet_t *srs_resset = calloc_or_fail(1, sizeof(*srs_resset));
@@ -770,11 +771,11 @@ static NR_SRS_ResourceSet_t *get_srs_resourceset(const int resset_id,
   } else {
     srs_resset->resourceType.present = NR_SRS_ResourceSet__resourceType_PR_aperiodic;
     srs_resset->resourceType.choice.aperiodic = calloc_or_fail(1, sizeof(*srs_resset->resourceType.choice.aperiodic));
-    srs_resset->resourceType.choice.aperiodic->aperiodicSRS_ResourceTrigger = 1;
+    srs_resset->resourceType.choice.aperiodic->aperiodicSRS_ResourceTrigger = trig_state;
     srs_resset->resourceType.choice.aperiodic->csi_RS = NULL;
     srs_resset->resourceType.choice.aperiodic->slotOffset =
         calloc_or_fail(1, sizeof(*srs_resset->resourceType.choice.aperiodic->slotOffset));
-    *srs_resset->resourceType.choice.aperiodic->slotOffset = minRXTXTIME;
+    *srs_resset->resourceType.choice.aperiodic->slotOffset = offset;
     srs_resset->resourceType.choice.aperiodic->ext1 = NULL;
   }
   srs_resset->usage = usage;
@@ -898,9 +899,26 @@ static NR_SetupRelease_SRS_Config_t *get_config_srs(const NR_ServingCellConfigCo
   asn1cSeqAdd(&srs_Config->srs_ResourceToAddModList->list, srs_res0);
 
   srs_Config->srs_ResourceSetToAddModList = calloc_or_fail(1, sizeof(*srs_Config->srs_ResourceSetToAddModList));
-  NR_SRS_ResourceSet_t *srs_resset0 = get_srs_resourceset(res_id, res_id, NR_SRS_ResourceSet__usage_codebook, minRXTXTIME, do_srs);
-  asn1cSeqAdd(&srs_Config->srs_ResourceSetToAddModList->list, srs_resset0);
-
+  int k2 = minRXTXTIME;
+  int num_reset = 1;
+  const long usage = NR_SRS_ResourceSet__usage_codebook;
+  NR_SRS_ResourceSet_t *srs_resset = get_srs_resourceset(num_reset, res_id, usage, k2, num_reset, do_srs);
+  asn1cSeqAdd(&srs_Config->srs_ResourceSetToAddModList->list, srs_resset);
+  if (do_srs == APERIODIC_SRS) {
+    NR_PUSCH_TimeDomainResourceAllocationList_t *tda_list =
+          scc->uplinkConfigCommon->initialUplinkBWP->pusch_ConfigCommon->choice.setup->pusch_TimeDomainAllocationList;
+    for (int i = 0; i < tda_list->list.count; ++i) {
+      if (k2 == *tda_list->list.array[i]->k2)
+        continue;
+      num_reset++;
+      k2 = *tda_list->list.array[i]->k2;
+      // in case of UL heavy configuration better use periodic SRS if there are more UL slots than allowed trigger states
+      AssertFatal(num_reset < 4, "Exceeded the number of allowed SRS trigger states.\n");
+      const long usage = NR_SRS_ResourceSet__usage_codebook;
+      NR_SRS_ResourceSet_t *srs_resset = get_srs_resourceset(num_reset, res_id, usage, k2, num_reset, do_srs);
+      asn1cSeqAdd(&srs_Config->srs_ResourceSetToAddModList->list, srs_resset);
+    }
+  }
   srs_Config->srs_ResourceSetToReleaseList = NULL;
   srs_Config->srs_ResourceToReleaseList = NULL;
 
