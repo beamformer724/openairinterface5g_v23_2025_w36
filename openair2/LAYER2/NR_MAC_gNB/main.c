@@ -327,6 +327,8 @@ void mac_top_init_gNB(ngran_node_t node_type,
       } else {
         RC.nrmac[i]->pre_processor_dl = nr_init_dlsch_preprocessor(0);
         RC.nrmac[i]->pre_processor_ul = nr_init_ulsch_preprocessor(0);
+        RC.nrmac[i]->dl_beam_alloc = nr_dl_beam_alloc_default;
+        RC.nrmac[i]->dl_sched_policy = nr_dl_proportional_fair;
       }
       if (!IS_SOFTMODEM_NOSTATS)
         threadCreate(&RC.nrmac[i]->stats_thread,
