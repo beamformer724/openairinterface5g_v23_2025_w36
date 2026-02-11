@@ -42,6 +42,7 @@
 #include "nr_rrc_defs.h"
 #include "NR_SIB2.h"
 #include "NR_SIB3.h"
+#include "NR_SIB4.h"
 #include "NR_Q-OffsetRange.h"
 #include "openair2/RRC/NR/MESSAGES/asn1_msg.h"
 #include "rrc_gNB_mobility.h"
@@ -316,6 +317,122 @@ static NR_SIB3_t *get_sib3_intra_freq_neighbors(const seq_arr_t *neighbours, uin
   }
 
   return sib3;
+}
+
+/** @brief Build an NR_InterFreqCarrierFreqInfo structure from a nr_inter_freq_cfg_t configuration.
+ * @param cfg Configuration to build the carrier from
+ * @return Allocated NR_InterFreqCarrierFreqInfo_t on success, NULL if the configuration is invalid */
+static NR_InterFreqCarrierFreqInfo_t *build_inter_freq_carrier_from_cfg(const nr_inter_freq_cfg_t *cfg)
+{
+  DevAssert(cfg);
+
+  const nr_neighbour_cell_sib4_freq_t *f = &cfg->freq_cfg;
+  if (f->threshX_HighP == -1 || f->threshX_LowP == -1) {
+    LOG_W(NR_RRC, "SIB4: missing required threshX_HighP/LowP for ARFCN %d, skipping frequency group\n", cfg->arfcn);
+    return NULL;
+  }
+
+  NR_InterFreqCarrierFreqInfo_t *carrier = calloc_or_fail(1, sizeof(*carrier));
+  /* dl_CarrierFreq (ARFCN) */
+  carrier->dl_CarrierFreq = cfg->arfcn;
+  /* ssbSubcarrierSpacing: (15/30/60/120 kHz) */
+  carrier->ssbSubcarrierSpacing = cfg->scs;
+  carrier->deriveSSB_IndexFromCell = true;
+  /* Q-RxLevMin (-70..-22 dBm) */
+  carrier->q_RxLevMin = cfg->q_RxLevMin;
+  /* T-Reselection (0..7) */
+  carrier->t_ReselectionNR = cfg->t_ReselectionNR;
+  /* threshX_HighP/LowP: Reselection threshold (0..31) */
+  carrier->threshX_HighP = f->threshX_HighP;
+  carrier->threshX_LowP = f->threshX_LowP;
+  /* CellReselectionPriority (0..7) */
+  if (f->cellReselectionPriority != -1)
+    asn1cCallocOne(carrier->cellReselectionPriority, f->cellReselectionPriority);
+  /* q-OffsetFreq (-24..24 dB), 0 dB default */
+  asn1cCallocOne(carrier->q_OffsetFreq, get_q_offset_asn1(f->q_OffsetFreq));
+  /* InterFreqNeighCellList */
+  carrier->interFreqNeighCellList = calloc_or_fail(1, sizeof(*carrier->interFreqNeighCellList));
+  return carrier;
+}
+
+/**
+ * @brief Build an NR_SIB4 structure populated with inter-frequency neighbour cell entries.
+ *
+ * Iterates over all configured inter-frequency carriers (excluding the serving cell ARFCN)
+ * and, for each carrier, adds the matching neighbour cells from @p neighbour_config.
+ * Carriers with no matching neighbours are discarded. If no valid carrier is found,
+ * the function returns NULL.
+ *
+ * @param neighbour_config  Neighbour cell configuration (cells only).
+ * @param inter_freqs       gNB-level inter-frequency configuration.
+ * @param serving_ssb_arfcn SSB ARFCN of the serving cell, used to skip the serving carrier.
+ * @return Allocated NR_SIB4_t on success, NULL if no inter-frequency neighbours are available.
+ */
+static NR_SIB4_t *get_sib4_inter_freq_neighbors(const neighbour_cell_configuration_t *neighbour_config,
+                                                const seq_arr_t *inter_freqs,
+                                                uint32_t serving_ssb_arfcn)
+{
+  DevAssert(neighbour_config);
+
+  NR_SIB4_t *sib4 = calloc_or_fail(1, sizeof(*sib4));
+
+  const seq_arr_t *neigh = &neighbour_config->neighbour_cells;
+
+  FOR_EACH_SEQ_ARR (nr_inter_freq_cfg_t *, cfg, inter_freqs) {
+    if (cfg->arfcn == serving_ssb_arfcn)
+      continue;
+
+    NR_InterFreqCarrierFreqInfo_t *carrier = build_inter_freq_carrier_from_cfg(cfg);
+    if (!carrier)
+      continue;
+
+    NR_InterFreqNeighCellList_t *neigh_list = carrier->interFreqNeighCellList;
+
+    FOR_EACH_SEQ_ARR (nr_neighbour_cell_t *, nc, neigh) {
+      if (nc->absoluteFrequencySSB != cfg->arfcn || nc->subcarrierSpacing != cfg->scs)
+        continue;
+
+      if (neigh_list->list.count >= NR_maxCellInter) {
+        LOG_W(NR_RRC,
+              "SIB4: too many inter-frequency neighbors for ARFCN %ld (max %d), skipping neighbour\n",
+              carrier->dl_CarrierFreq,
+              NR_maxCellInter);
+        continue;
+      }
+
+      const nr_neighbour_cell_neighbor_offset_t *offset = &nc->sib4.offset;
+      LOG_I(NR_RRC,
+            "SIB4: added inter-frequency neighbour cell: cellId %ld (PCI %d), ARFCN %d, SCS %d\n",
+            nc->nrcell_id,
+            nc->physicalCellId,
+            cfg->arfcn,
+            cfg->scs);
+      asn1cSequenceAdd(neigh_list->list, NR_InterFreqNeighCellInfo_t, cell);
+      cell->physCellId = nc->physicalCellId;
+
+      /* q_OffsetCell: 0 dB is default */
+      cell->q_OffsetCell = get_q_offset_asn1(offset->q_OffsetCell);
+
+      /* q_RxLevMinOffsetCell / q_QualMinOffsetCell: range 1..8 */
+      if (offset->q_RxLevMinOffsetCell != -1)
+        asn1cCallocOne(cell->q_RxLevMinOffsetCell, offset->q_RxLevMinOffsetCell);
+      if (offset->q_QualMinOffsetCell != -1)
+        asn1cCallocOne(cell->q_QualMinOffsetCell, offset->q_QualMinOffsetCell);
+    }
+
+    if (neigh_list->list.count > 0) {
+      asn1cSeqAdd(&sib4->interFreqCarrierFreqList.list, carrier);
+    } else {
+      ASN_STRUCT_FREE(asn_DEF_NR_InterFreqCarrierFreqInfo, carrier);
+    }
+  }
+
+  if (sib4->interFreqCarrierFreqList.list.count == 0) {
+    ASN_STRUCT_FREE(asn_DEF_NR_SIB4, sib4);
+    return NULL;
+  }
+
+  return sib4;
 }
 
 /** @brief Return the frequency of the SS block of the cell for which this message is included,
@@ -727,6 +844,29 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             if (!sib->sib.buf || sib->sib.len == 0) {
               free_byte_array(sib->sib);
               LOG_E(NR_RRC, "SIB3 encoding failed\n");
+              break;
+            }
+            add_si_msg(&cell, sib);
+            LOG_I(NR_RRC, "DU %ld: added SIB%d to F1 Setup Response (cell %ld)\n", du->gNB_DU_id, sib->SIB_type, new->info.cell_id);
+          } break;
+          case NR_SIB_4: {
+            if (!rrc->neighbour_cell_configuration)
+              break;
+            const neighbour_cell_configuration_t *neighbour_cfg = get_cell_neighbour_list(rrc, new);
+            if (!neighbour_cfg)
+              break;
+
+            NR_SIB4_t *sib4 = get_sib4_inter_freq_neighbors(neighbour_cfg, &rrc->inter_freqs, get_ssb_arfcn(new));
+            if (!sib4) {
+              LOG_W(NR_RRC, "SIB4: could not build from neighbours, skipping\n");
+              break;
+            }
+
+            sib->sib = do_SIB4_NR(sib4);
+            ASN_STRUCT_FREE(asn_DEF_NR_SIB4, sib4);
+            if (!sib->sib.buf || sib->sib.len == 0) {
+              free_byte_array(sib->sib);
+              LOG_E(NR_RRC, "SIB4 encoding failed\n");
               break;
             }
             add_si_msg(&cell, sib);
