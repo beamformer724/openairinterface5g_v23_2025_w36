@@ -1894,8 +1894,11 @@ static void fill_neighbour_cell_configuration(const uint8_t gnb_idx, gNB_RRC_INS
   snprintf(path, sizeof(path), "%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, gnb_idx);
   GET_PARAMS_LIST(nlist, nparams, GNB_NEIGHBOUR_LIST_PARAM_LIST, GNB_CONFIG_STRING_NEIGHBOUR_LIST, path);
 
-  if (nlist.numelt < 1)
+  if (nlist.numelt < 1) {
+    LOG_I(GNB_APP, "gNB %d has no neighbours (serving cells) configured\n", gnb_idx);
     return;
+  }
+  LOG_I(GNB_APP, "gNB %d has %d neighbours configured\n", gnb_idx, nlist.numelt);
 
   rrc->neighbour_cell_configuration = malloc_or_fail(sizeof(seq_arr_t));
   seq_arr_init(rrc->neighbour_cell_configuration, sizeof(neighbour_cell_configuration_t));
@@ -1904,8 +1907,11 @@ static void fill_neighbour_cell_configuration(const uint8_t gnb_idx, gNB_RRC_INS
     neighbour_cell_configuration_t cell = {.nr_cell_id = *nlist.paramarray[elm][GNB_NEIGHBOUR_LIST_NRCELLID_IDX].u64ptr};
     snprintf(path, sizeof(path), "%s.[%i].%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, gnb_idx, GNB_CONFIG_STRING_NEIGHBOUR_LIST, elm);
     GET_PARAMS_LIST(ncell_list, ncell_params, GNBNEIGHBOURCELLPARAMS_DESC, GNB_CONFIG_STRING_NEIGHBOUR_CELL_LIST, path);
-    if (ncell_list.numelt < 1)
+    if (ncell_list.numelt < 1) {
+      LOG_I(GNB_APP, "Cell %ld has no neighbours configured\n", cell.nr_cell_id);
       continue;
+    }
+    LOG_I(GNB_APP, "Cell %ld has %d neighbours configured\n", cell.nr_cell_id, ncell_list.numelt);
     parse_neighbour_cells_list(&cell, &ncell_list, path);
     seq_arr_push_back(rrc->neighbour_cell_configuration, &cell, sizeof(cell));
   }
