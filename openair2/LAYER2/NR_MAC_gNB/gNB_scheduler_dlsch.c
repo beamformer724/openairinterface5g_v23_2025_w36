@@ -1115,7 +1115,6 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
                                 slot_t slot)
 {
   const int module_id = mac->Mod_id;
-  const int CC_id = 0;
   const rnti_t rnti = UE->rnti;
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   const int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
@@ -1143,7 +1142,7 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
             "Mismatch between scheduled TBS and buffered TB for HARQ PID %d. No RTX control in phy-test mode. "
             "Possible causes: presence of CSI-RS or DLSCH scheduled in the mixed slot.\n",
             current_harq_pid);
-    T(T_GNB_MAC_RETRANSMISSION_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
+    T(T_GNB_MAC_RETRANSMISSION_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(0), T_INT(rnti),
       T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_INT(harq->round), T_BUFFER(harq->transportBlock.buf, TBS));
     UE->mac_stats.dl.total_rbs_retx += sched_pdsch->rbSize;
     mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
@@ -1283,7 +1282,7 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
       LOG_D(NR_MAC, "%d.%2d UE %04x TA scheduled, setting next TA frame to %d\n", frame, slot, UE->rnti, sched_ctrl->ta_frame);
     }
 
-    T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(CC_id), T_INT(rnti),
+    T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(module_id), T_INT(0), T_INT(rnti),
       T_INT(frame), T_INT(slot), T_INT(current_harq_pid), T_BUFFER(harq->transportBlock.buf, TBS));
     T(T_GNB_MAC_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(sched_pdsch->mcs), T_INT(TBS));
   }
@@ -1311,7 +1310,6 @@ static void fill_dl_tx_request(post_process_pdsch_t *pdsch,
 void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE_info_t *UE, NR_sched_pdsch_t *sched_pdsch)
 {
   int CC_id = 0;
-  int module_id = nr_mac->Mod_id;
   frame_t frame = pdsch->frame;
   slot_t slot = pdsch->slot;
 
