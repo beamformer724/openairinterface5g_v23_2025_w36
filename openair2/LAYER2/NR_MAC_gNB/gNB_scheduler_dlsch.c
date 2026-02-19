@@ -655,6 +655,7 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
                              int n_candidates)
 {
   const int min_rbSize = 5;
+  int n_scheduled = 0;
 
   /* Initialize: adapt MCS for non-retx candidates, default all to not scheduled */
   for (int i = 0; i < n_candidates; i++) {
@@ -667,6 +668,8 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
   for (int i = 0; i < n_candidates; i++) {
     if (!candidates[i].is_retx)
       continue;
+    if (n_scheduled >= params->max_num_ue)
+      break;
 
     int needed_rbs = candidates[i].retx_rbSize;
     int rbStart, rbSize;
@@ -679,6 +682,7 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
     allocs[i].rbStart = rbStart;
     allocs[i].rbSize = needed_rbs;
     allocs[i].mcs = candidates[i].current_mcs;
+    n_scheduled++;
 
     for (int rb = 0; rb < needed_rbs; rb++)
       params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
@@ -688,6 +692,8 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
   for (int i = 0; i < n_candidates; i++) {
     if (candidates[i].is_retx || candidates[i].pending_bytes > 0)
       continue;
+    if (n_scheduled >= params->max_num_ue)
+      break;
 
     int rbStart, rbSize;
     if (!find_first_available_rbs(params->vrb_map, candidates[i].bwp_start,
@@ -698,6 +704,7 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
     allocs[i].scheduled = true;
     allocs[i].rbStart = rbStart;
     allocs[i].rbSize = min_rbSize;
+    n_scheduled++;
 
     for (int rb = 0; rb < min_rbSize; rb++)
       params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
@@ -744,6 +751,8 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
 
   /* Allocate in priority order: give each UE the largest free block */
   for (int e = 0; e < n_new; e++) {
+    if (n_scheduled >= params->max_num_ue)
+      break;
     int i = entries[e].idx;
     int rbStart, rbSize;
     if (!find_largest_free_block(params->vrb_map, candidates[i].bwp_start,
@@ -757,6 +766,7 @@ void nr_dl_proportional_fair(const nr_dl_sched_params_t *params,
     allocs[i].scheduled = true;
     allocs[i].rbStart = rbStart;
     allocs[i].rbSize = rbSize;
+    n_scheduled++;
 
     for (int rb = 0; rb < rbSize; rb++)
       params->vrb_map[rbStart + rb + candidates[i].bwp_start] |= params->slbitmap;
