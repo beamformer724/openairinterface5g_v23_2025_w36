@@ -27,4 +27,6 @@
 
 bool edit_val_commmit_rpc(ru_session_t *ru_session, const char *content);
 
+bool get_running_u_plane_config(ru_session_t *ru_session);
+
 #endif /* CONFIGURE_MPLANE_H */
