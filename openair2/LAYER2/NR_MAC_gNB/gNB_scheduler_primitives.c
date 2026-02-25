@@ -3686,6 +3686,15 @@ static bool check_frame_type0(const NR_ServingCellConfigCommon_t *scc, const NR_
   return (frame % ssb_frame_periodicity) == 0;
 }
 
+/** @brief True if @param frame, @param slot is the Type0-PDCCH CSS monitoring occasion
+ * for @param type0 (TS 38.213 Clause 13). Used by SIB1 and paging (SearchSpaceId = 0) scheduling. */
+bool is_type0_occasion(NR_ServingCellConfigCommon_t *scc, const NR_Type0_PDCCH_CSS_config_t *type0, int frame, uint32_t slot)
+{
+  DevAssert(scc);
+  DevAssert(type0);
+  return type0->active && (slot == type0->slot) && check_frame_type0(scc, type0, frame);
+}
+
 uint64_t get_ssb_bitmap_and_len(const NR_ServingCellConfigCommon_t *scc, uint8_t *len)
 {
   switch (scc->ssb_PositionsInBurst->present) {
