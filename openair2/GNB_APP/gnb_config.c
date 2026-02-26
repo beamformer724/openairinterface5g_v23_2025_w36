@@ -1029,6 +1029,7 @@ static NR_ServingCellConfigCommon_t *get_scc_config(configmodule_interface_t *cf
   asn1cSeqAdd(&pcc->commonSearchSpaceList->list, ss3);
 
   asn1cCallocOne(pcc->searchSpaceSIB1,  0);
+  //asn1cCallocOne(pcc->ra_SearchSpace, 1);
   asn1cCallocOne(pcc->ra_SearchSpace, 1);
   asn1cCallocOne(pcc->pagingSearchSpace, 2);
   asn1cCallocOne(pcc->searchSpaceOtherSystemInformation, 3);
@@ -1993,6 +1994,7 @@ static void fill_measurement_configuration(uint8_t gnb_idx, gNB_RRC_INST *rrc)
   GET_PARAMS_LIST(A3_EventList, A3_EventParams, MEASUREMENT_A3_GLOBALPARAMS_DESC, MEASUREMENT_EVENTS_A3, measurement_path);
 
   LOG_D(GNB_APP, "HO LOG: A3 Configuration Exists: %d\n", A3_EventList.numelt);
+LOG_E(GNB_APP, "A3_EventList.numelt %d\n", A3_EventList.numelt);
 
   if (A3_EventList.numelt < 1)
     return;
@@ -2002,6 +2004,7 @@ static void fill_measurement_configuration(uint8_t gnb_idx, gNB_RRC_INST *rrc)
   for (int i = 0; i < A3_EventList.numelt; i++) {
     nr_a3_event_t a3_event = {0};
     a3_event.pci = *A3_EventList.paramarray[i][MEASUREMENT_EVENTS_PCI_ID_IDX].i64ptr;
+LOG_E(GNB_APP, "a3_event.pci %d\n", a3_event.pci);
     AssertFatal(a3_event.pci >= -1 && a3_event.pci < 1024,
                 "entry %s.%s must be -1<=PCI<1024, but is %d\n",
                 measurement_path,

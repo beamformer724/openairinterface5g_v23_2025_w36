@@ -321,6 +321,8 @@ const sync_raster_t sync_raster[] = {
 // Section 5.4.3 of 38.101-1 and -2
 void check_ssb_raster(uint64_t freq, int band, int scs)
 {
+/* return to remove, this is here to accept forced ssb at bottom, even if not aligned with gscn position */
+return;
   int start_gscn = 0, step_gscn = 0, end_gscn = 0;
   for (int i = 0; i < sizeof(sync_raster) / sizeof(sync_raster_t); i++) {
     if (sync_raster[i].band == band && sync_raster[i].scs_index == scs) {

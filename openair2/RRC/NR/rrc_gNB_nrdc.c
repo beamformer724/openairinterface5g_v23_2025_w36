@@ -63,6 +63,174 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
             .present = NR_FreqBandInformation_PR_bandInformationNR,
             .choice = {
               .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 78
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 1
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 2
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 5
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 30
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 66
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 12
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 14
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 48
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 7
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 71
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 3
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 25
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 8
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 20
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 38
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 26
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 29
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 70
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 28
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
+                .bandNR = (NR_FreqBandIndicatorNR_t) 41
+              }
+            }
+          },
+          &(struct NR_FreqBandInformation) {
+            .present = NR_FreqBandInformation_PR_bandInformationNR,
+            .choice = {
+              .bandInformationNR = &(struct NR_FreqBandInformationNR) {
                 .bandNR = (NR_FreqBandIndicatorNR_t) mcg_band
               }
             }
@@ -76,7 +244,7 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
             }
           }
         },
-        .count = 2
+        .count = 23
       }
     }
   };
@@ -85,7 +253,7 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
   int filter_buf_size = sizeof(filter_buf);
   asn_enc_rval_t size = uper_encode_to_buffer(&asn_DEF_NR_UE_CapabilityRequestFilterNR, NULL, &filter, filter_buf, filter_buf_size);
   AssertFatal(size.encoded > 0, "failed to encode FreqBandInformationNR\n");
-  filter_buf_size = size.encoded;
+  filter_buf_size = (size.encoded + 7) / 8;
 
   /* capability enquiry extension */
   NR_UECapabilityEnquiry_v1560_IEs_t ext = {
@@ -101,9 +269,31 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
                 .mcg_r16 = {
                   .list = {
                     .array = (NR_FreqBandIndicatorNR_t *[]) {
+                      &(NR_FreqBandIndicatorNR_t) { 78 },
+                      &(NR_FreqBandIndicatorNR_t) { 1 },
+                      &(NR_FreqBandIndicatorNR_t) { 2 },
+                      &(NR_FreqBandIndicatorNR_t) { 5 },
+                      &(NR_FreqBandIndicatorNR_t) { 30 },
+                      &(NR_FreqBandIndicatorNR_t) { 66 },
+                      &(NR_FreqBandIndicatorNR_t) { 12 },
+                      &(NR_FreqBandIndicatorNR_t) { 14 },
+                      &(NR_FreqBandIndicatorNR_t) { 48 },
+                      &(NR_FreqBandIndicatorNR_t) { 7 },
+                      &(NR_FreqBandIndicatorNR_t) { 71 },
+                      &(NR_FreqBandIndicatorNR_t) { 3 },
+                      &(NR_FreqBandIndicatorNR_t) { 25 },
+                      &(NR_FreqBandIndicatorNR_t) { 8 },
+                      &(NR_FreqBandIndicatorNR_t) { 20 },
+                      &(NR_FreqBandIndicatorNR_t) { 38 },
+                      &(NR_FreqBandIndicatorNR_t) { 26 },
+                      &(NR_FreqBandIndicatorNR_t) { 29 },
+                      &(NR_FreqBandIndicatorNR_t) { 70 },
+
+                      &(NR_FreqBandIndicatorNR_t) { 41 },
+                      &(NR_FreqBandIndicatorNR_t) { 28 },
                       &(NR_FreqBandIndicatorNR_t) { mcg_band }
                     },
-                    .count = 1
+                    .count = 22
                   }
                 },
                 .scg_r16 = {
@@ -132,7 +322,7 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
   int ext_buf_size = sizeof(ext_buf);
   size = uper_encode_to_buffer(&asn_DEF_NR_UECapabilityEnquiry_v1560_IEs, NULL, &ext, ext_buf, ext_buf_size);
   AssertFatal(size.encoded > 0, "failed to encode FreqBandInformationNR\n");
-  ext_buf_size = size.encoded;
+  ext_buf_size = (size.encoded + 7) / 8;
 
   /* capability enquiry */
   NR_DL_DCCH_Message_t m = {
@@ -179,7 +369,7 @@ static int generate_ue_capability_enquiry(uint8_t *out, int outsize, int xid, in
   size = uper_encode_to_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &m, out, outsize);
   AssertFatal(size.encoded > 0, "failed to encode UECapabilityEnquiry\n");
 
-  return size.encoded;
+  return (size.encoded + 7) / 8;
 }
 
 static int generate_a4_measurement(gNB_RRC_UE_t *ue,
@@ -208,7 +398,8 @@ static int generate_a4_measurement(gNB_RRC_UE_t *ue,
         .sf20 = 0
       }
     },
-    .duration = NR_SSB_MTC__duration_sf5
+    //.duration = NR_SSB_MTC__duration_sf5
+    .duration = NR_SSB_MTC__duration_sf1         /* we have only the first SS/PBCH block, 1ms is enough */
   };
   du_ssb_mtc = &mtc;
 
@@ -240,14 +431,13 @@ static int generate_a4_measurement(gNB_RRC_UE_t *ue,
                                     .smtc1 = du_ssb_mtc,
                                     .referenceSignalConfig = {
                                       .ssb_ConfigMobility = &(struct NR_SSB_ConfigMobility) {
-                                        //.deriveSSB_IndexFromCell = false                   /* hardcoded */
-                                        .deriveSSB_IndexFromCell = true                    /* hardcoded */
+                                        .deriveSSB_IndexFromCell = false                   /* hardcoded */
                                       }
                                     },
                                     .absThreshSS_BlocksConsolidation = &(struct NR_ThresholdNR) {
                                       .thresholdRSRP = &(NR_RSRP_Range_t) { 36 }           /* hardcoded */
                                     },
-                                    .nrofSS_BlocksToAverage = &(long) { 8 },               /* hardcoded */
+                                    .nrofSS_BlocksToAverage = &(long) { 4 },               /* hardcoded */
                                     .quantityConfigIndex = 1,                              /* hardcoded, todo: check this value */
                                     .ext1 = &(struct NR_MeasObjectNR__ext1) {
                                       .freqBandIndicatorNR = &(NR_FreqBandIndicatorNR_t) { scg_band }
@@ -292,14 +482,15 @@ static int generate_a4_measurement(gNB_RRC_UE_t *ue,
                                           },
                                           .rsType = NR_NR_RS_Type_ssb,                     /* hardcoded */
                                           .reportInterval = NR_ReportInterval_ms120,       /* hardcoded */
-                                          .reportAmount = NR_EventTriggerConfig__reportAmount_r2,      /* todo: choose a proper value, maybe 1 would be enough? */
+                                          //.reportAmount = NR_EventTriggerConfig__reportAmount_r2,      /* todo: choose a proper value, maybe 1 would be enough? */
+                                          .reportAmount = NR_EventTriggerConfig__reportAmount_infinity,
                                           .reportQuantityCell = {
                                             .rsrp = true,                                  /* hardcoded */
                                             .rsrq = true,                                  /* hardcoded */
                                             .sinr = true                                   /* hardcoded */
                                           },
                                           .maxReportCells = 4,                             /* hardcoded */
-                                          .includeBeamMeasurements = false                 /* hardcoded */
+                                          .includeBeamMeasurements = true                  /* hardcoded */
                                         }
                                       }
                                     }
@@ -336,7 +527,7 @@ static int generate_a4_measurement(gNB_RRC_UE_t *ue,
   asn_enc_rval_t size = uper_encode_to_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &m, out, outsize);
   AssertFatal(size.encoded > 0, "failed to encode A4 measurement\n");
 
-  return size.encoded;
+  return (size.encoded + 7) / 8;
 }
 
 /* called from timer thread, so simply send a "nrdc timeout" ITTI message to
@@ -358,6 +549,38 @@ static void timeout(void **p, uint64_t *v)
 
   itti_send_msg_to_task(TASK_RRC_GNB, rrc->module_id, message_p);
 }
+
+#if 0
+static int bands[] = { 1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 75, 76, 77, 78 };
+static int bands_count = 14;
+static int mcg = 0;
+static int scg = -1;
+
+static void next(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
+{
+  nrdc_ue_state_t *nrdc = ue->nrdc;
+  nrdc->state = ACTIVATE_NRDC_WAIT_FOR_CAPABILITIES;
+
+  nrdc->mcg_band = bands[mcg];
+  nrdc->scg_band = bands[scg];
+
+  int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
+  nrdc->xid = xid;
+  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+
+  uint8_t ue_cap[1024];
+  int size = generate_ue_capability_enquiry(ue_cap, sizeof(ue_cap), xid, nrdc->mcg_band, nrdc->scg_band);
+
+  /* send it to the UE */
+  uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_ueCapabilityEnquiry;
+  nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, ue_cap, size);
+
+  /* start a timer to react after some time (2s, arbitrary value) if the UE does not reply */
+  nrdc->timer = tt_start(2000, timeout,
+                         (void *[]){ rrc }, 1,
+                         (uint64_t []){ ue->rrc_ue_id, xid, nrdc->state }, 3);
+}
+#endif
 
 /* This function checks that the CU has DUs connected that correspond
  * to a configured NR-DC combination.
@@ -403,7 +626,7 @@ void rrc_gnb_nrdc_start(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
 
 void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue,  const NR_UECapabilityInformation_t *ue_cap)
 {
-  LOG_D(NR_RRC, "rrc_gnb_nrdc_ue_capabilities_received called!!\n");
+  LOG_E(NR_RRC, "rrc_gnb_nrdc_ue_capabilities_received called!!\n");
 
   nrdc_ue_state_t *nrdc = ue->nrdc;
   if (!nrdc) {
@@ -422,6 +645,20 @@ void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, 
 
   ue->xids[nrdc->xid] = RRC_ACTION_NONE;
   nrdc->xid = -1;
+
+#if 0
+  scg++;
+  if (scg == bands_count) {
+    mcg++;
+    scg = 0;
+  }
+  if (mcg == bands_count) {
+    scg = 0;
+    return;
+  }
+
+  return next(rrc, ue);
+#endif
 
   /* check capabilities */
   /* todo */
@@ -468,7 +705,7 @@ void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, 
 
 void rrc_gnb_nrdc_rrc_reconfiguration_complete_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, int xid)
 {
-  LOG_D(NR_RRC, "rrc_gnb_nrdc_rrc_reconfiguration_complete_received called!!\n");
+  LOG_E(NR_RRC, "rrc_gnb_nrdc_rrc_reconfiguration_complete_received called!!\n");
 
   nrdc_ue_state_t *nrdc = ue->nrdc;
   if (!nrdc) {
@@ -502,7 +739,25 @@ void rrc_gnb_nrdc_rrc_reconfiguration_complete_received(gNB_RRC_INST *rrc, gNB_R
 
 void rrc_gnb_nrdc_measurement_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, NR_MeasurementReport_t *meas)
 {
-  LOG_D(NR_RRC, "rrc_gnb_nrdc_measurement_received called!!\n");
+  LOG_E(NR_RRC, "rrc_gnb_nrdc_measurement_received called!!\n");
+
+#if 0
+NR_MeasurementReport_IEs_t *m = meas->criticalExtensions.choice.measurementReport;
+if (m->measResults.measResultNeighCells
+    && m->measResults.measResultNeighCells->choice.measResultListNR
+    && m->measResults.measResultNeighCells->choice.measResultListNR->list.count)
+{
+  struct NR_MeasResultNR *mm = m->measResults.measResultNeighCells->choice.measResultListNR->list.array[0];
+  struct NR_MeasQuantityResults *ssb = mm->measResult.cellResults.resultsSSB_Cell;
+  if (ssb) {
+    int rsrp = ssb->rsrp ? *ssb->rsrp : -1;
+    int rsrq = ssb->rsrq ? *ssb->rsrq : -1;
+    int sinr = ssb->sinr ? *ssb->sinr : -1;
+    LOG_E(NR_RRC, "meas %d %d %d\n", rsrp, rsrq, sinr);
+  }
+}
+return;
+#endif
 
   nrdc_ue_state_t *nrdc = ue->nrdc;
   if (!nrdc) {
@@ -514,6 +769,16 @@ void rrc_gnb_nrdc_measurement_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, NR_M
     LOG_W(NR_RRC, "ignore NR-DC measurement for ue %d\n", ue->rrc_ue_id);
     return;
   }
+
+#if 0
+{
+static int e = 0;
+if (e != 100) {
+  e++;
+ return;
+}
+}
+#endif
 
   /* measurement received, send context setup request to the secondary DU
    * including CG-ConfigInfo to inform the secondary DU that the CU requests
@@ -708,4 +973,179 @@ bool rrc_gnb_nrdc_wait_for_f1_context_setup_response(gNB_RRC_UE_t *ue)
 void nrdc_rrc_CU_process_ue_context_setup_response(gNB_RRC_UE_t *ue, gNB_RRC_INST *rrc, f1ap_ue_context_setup_resp_t *resp)
 {
   LOG_E(NR_RRC, "nrdc_rrc_CU_process_ue_context_setup_response called\n");
+
+  OCTET_STRING_t cgbuf = {
+    .buf = resp->du_to_cu_rrc_info.cell_group_config.buf,
+    .size = resp->du_to_cu_rrc_info.cell_group_config.len
+  };
+
+  /* build an RRCReconfiguration that contains only the sCG */
+  NR_RRCReconfiguration_t scg = {
+    .rrc_TransactionIdentifier = 0 /* xid */,  /* not sure what to put here */
+    .criticalExtensions = {
+      .present = NR_RRCReconfiguration__criticalExtensions_PR_rrcReconfiguration,
+      .choice = {
+        .rrcReconfiguration = &(struct NR_RRCReconfiguration_IEs) {
+          .secondaryCellGroup = &cgbuf
+        }
+      }
+    }
+  };
+
+  /* encode it */
+  OCTET_STRING_t nr_scg = { 0 };
+  nr_scg.size = uper_encode_to_new_buffer(&asn_DEF_NR_RRCReconfiguration, NULL, &scg, (void **)&nr_scg.buf);
+  if (nr_scg.size <= 0) {
+    AssertFatal(nr_scg.size > 0, "Failed to encode RRCReconfiguration\n");
+    LOG_E(NR_RRC, "go_fr2: Failed to encode RRCReconfiguration\n");
+    return;
+  }
+
+  /* we have to release rlc of drb1 in the master cell group */
+  NR_CellGroupConfig_t mcg = {
+    .cellGroupId = 0,
+    .rlc_BearerToReleaseList = &(struct NR_CellGroupConfig__rlc_BearerToReleaseList) {
+      .list = {
+        .array = (NR_LogicalChannelIdentity_t *[]) {
+          &(NR_LogicalChannelIdentity_t) {
+            4
+          }
+        },
+        .count = 1
+      }
+    }
+  };
+
+  /* encode the mcg */
+  OCTET_STRING_t nr_mcg = { 0 };
+  nr_mcg.size = uper_encode_to_new_buffer(&asn_DEF_NR_CellGroupConfig, NULL, &mcg, (void **)&nr_mcg.buf);
+  if (nr_mcg.size <= 0) {
+    AssertFatal(nr_mcg.size > 0, "Failed to encode CellGroupConfig of MCG\n");
+    LOG_E(NR_RRC, "go_fr2: Failed to encode CellGroupConfig of MCG\n");
+    return;
+  }
+
+  uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
+  ue->xids[xid] = RRC_DEDICATED_RECONF;
+  ue->ongoing_reconfiguration = true;
+
+  /* build main RRCReconfiguration containing the sCG one
+   * (we have to embed an RRCReconfiguration inside an RRCReconfiguration
+   * as explained in 38.331 6.2.2 description of RRCReconfiguration,
+   * especially the explaination about secondaryCellGroup)
+   */
+  NR_DL_DCCH_Message_t dl_dcch_msg = {
+    .message = {
+      .present = NR_DL_DCCH_MessageType_PR_c1,
+      .choice = {
+        .c1 = &(struct NR_DL_DCCH_MessageType__c1) {
+          .present = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration,
+          .choice = {
+            .rrcReconfiguration = &(struct NR_RRCReconfiguration) {
+              .rrc_TransactionIdentifier = xid,
+              .criticalExtensions = {
+                .present = NR_RRCReconfiguration__criticalExtensions_PR_rrcReconfiguration,
+                .choice = {
+                  .rrcReconfiguration = &(struct NR_RRCReconfiguration_IEs) {
+#if 0
+                    .measConfig = &(struct NR_MeasConfig) {
+                      .measObjectToRemoveList = &(struct NR_MeasObjectToRemoveList) {
+                        .list = {
+                          .array = (NR_MeasObjectId_t *[]) {
+                            &(NR_MeasObjectId_t) { 2 }
+                          },
+                          .count = 1
+                        }
+                      },
+                      .reportConfigToRemoveList = &(struct NR_ReportConfigToRemoveList) {
+                        .list = {
+                          .array = (NR_ReportConfigId_t *[]) {
+                            &(NR_ReportConfigId_t) { 3 }
+                          },
+                          .count = 1
+                        }
+                      },
+                      .measIdToRemoveList = &(struct NR_MeasIdToRemoveList) {
+                        .list = {
+                          .array = (NR_MeasId_t *[]) {
+                            &(NR_MeasId_t) { 3 }
+                          },
+                          .count = 1
+                        }
+                      }
+                    },
+#endif
+                    .radioBearerConfig = &(struct NR_RadioBearerConfig) {
+                      .drb_ToAddModList = &(struct NR_DRB_ToAddModList) {
+                        .list = {
+                          .array = (struct NR_DRB_ToAddMod *[]) {
+                            &(struct NR_DRB_ToAddMod) {
+                              .drb_Identity = (NR_DRB_Identity_t) 1,
+#if 0
+                              .reestablishPDCP = &(long) {
+                                NR_DRB_ToAddMod__reestablishPDCP_true
+                              },
+#endif
+                              .recoverPDCP = &(long) {
+                                NR_DRB_ToAddMod__recoverPDCP_true
+                              }
+                            }
+                          },
+                          .count = 1
+                        }
+                      },
+#if 0
+                      .securityConfig = &(struct NR_SecurityConfig) {
+                        .keyToUse = &(long) { NR_SecurityConfig__keyToUse_secondary }
+                      }
+#endif
+                    },
+                    .nonCriticalExtension = &(struct NR_RRCReconfiguration_v1530_IEs) {
+                      .masterCellGroup = &nr_mcg,
+                      .nonCriticalExtension = &(struct NR_RRCReconfiguration_v1540_IEs) {
+                        .nonCriticalExtension = &(struct NR_RRCReconfiguration_v1560_IEs) {
+                          .mrdc_SecondaryCellGroupConfig = &(struct NR_SetupRelease_MRDC_SecondaryCellGroupConfig) {
+                            .present = NR_SetupRelease_MRDC_SecondaryCellGroupConfig_PR_setup,
+                            .choice = {
+                              .setup = &(struct NR_MRDC_SecondaryCellGroupConfig) {
+                                .mrdc_SecondaryCellGroup = {
+                                  .present = NR_MRDC_SecondaryCellGroupConfig__mrdc_SecondaryCellGroup_PR_nr_SCG,
+                                  .choice = {
+                                    .nr_SCG = nr_scg
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          .sk_Counter = &(NR_SK_Counter_t) {
+                            (NR_SK_Counter_t) 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+
+  /* encode and send */
+  unsigned char *buf = 0;
+
+  int len = uper_encode_to_new_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &dl_dcch_msg, (void **)&buf);
+  free(nr_mcg.buf);
+  if (len <= 0) {
+    AssertFatal(len > 0, "Failed to encode DL-DCCH message\n");
+    LOG_E(NR_RRC, "go_fr2: Failed to encode DL-DCCH message\n");
+    return;
+  }
+
+  const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration;
+  nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buf, len);
+
+  free(buf);
 }

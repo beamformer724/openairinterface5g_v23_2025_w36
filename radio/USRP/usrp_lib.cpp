@@ -519,6 +519,7 @@ static int trx_usrp_write(openair0_device_t *device,
 
         ret = (int)s->tx_stream->send(buff_ptrs, nsamps, s->tx_md);
       } else {
+T(T_USRP_TX_ANT0, T_INT(timestamp), T_BUFFER(&(((int16_t *)buff_tx[0])[0]), nsamps * 4));
         ret = (int)s->tx_stream->send(&(((int16_t *)buff_tx[0])[0]), nsamps, s->tx_md);
       }
 
@@ -1216,7 +1217,7 @@ extern "C" {
       case 122880000:
         // from usrp_time_offset
         //openair0_cfg[0].samples_per_packet    = 2048;
-        openair0_cfg[0].tx_sample_advance     = 15; //to be checked
+        openair0_cfg[0].tx_sample_advance     = 15; //164;//15; //to be checked
         openair0_cfg[0].tx_bw                 = 80e6;
         openair0_cfg[0].rx_bw                 = 80e6;
         break;

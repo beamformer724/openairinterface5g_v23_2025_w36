@@ -1035,6 +1035,100 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
   pdsch_pdu->precodingAndBeamforming.dig_bf_interfaces = 1;
   pdsch_pdu->precodingAndBeamforming.prgs_list[0].pm_idx = sched_pdsch->pm_index; 
   pdsch_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = beam_index;
+
+  if (pdsch_pdu->rnti != 0xFFFF)
+    LOG_E(NR_MAC, "pduBitmap %d\n"
+          "rnti %d\n"
+          "pdu_index %d\n"
+          "BWPSize %d\n"
+          "BWPStart %d\n"
+          "pdsch_pdu->SubcarrierSpacing %d\n"
+          "pdsch_pdu->CyclicPrefix %d\n"
+          "pdsch_pdu->NrOfCodewords %d\n"
+          "pdsch_pdu->targetCodeRate[0] %d\n"
+          "pdsch_pdu->qamModOrder[0] %d\n"
+          "pdsch_pdu->mcsIndex[0] %d\n"
+          "pdsch_pdu->mcsTable[0] %d\n"
+          "pdsch_pdu->rvIndex[0] %d\n"
+          "pdsch_pdu->TBSize[0] %d\n"
+          "pdsch_pdu->dataScramblingId %d\n"
+          "pdsch_pdu->nrOfLayers %d\n"
+          "pdsch_pdu->transmissionScheme %d\n"
+          "pdsch_pdu->refPoint %d\n"
+          "pdsch_pdu->dlDmrsSymbPos %d\n"
+          "pdsch_pdu->dmrsConfigType %d\n"
+          "pdsch_pdu->SCID %d\n"
+          "pdsch_pdu->dlDmrsScramblingId %d\n"
+          "pdsch_pdu->numDmrsCdmGrpsNoData %d\n"
+          "pdsch_pdu->dmrsPorts %d\n"
+          "pdsch_pdu->resourceAlloc %d\n"
+          "pdsch_pdu->rbStart %d\n"
+          "pdsch_pdu->rbSize %d\n"
+          "pdsch_pdu->VRBtoPRBMapping %d\n"
+          "pdsch_pdu->StartSymbolIndex %d\n"
+          "pdsch_pdu->NrOfSymbols %d\n"
+          "pdsch_pdu->maintenance_parms_v3.tbSizeLbrmBytes %d\n"
+          "pdsch_pdu->maintenance_parms_v3.ldpcBaseGraph %d\n"
+          "pdsch_pdu->precodingAndBeamforming.num_prgs %d\n"
+          "pdsch_pdu->precodingAndBeamforming.prg_size %d\n"
+          "pdsch_pdu->precodingAndBeamforming.dig_bf_interfaces %d\n"
+          "pdsch_pdu->precodingAndBeamforming.prgs_list[0].pm_idx %d\n"
+          "pdsch_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx %d\n"
+          "dataScramblingId %d\n",
+          pdsch_pdu->pduBitmap,
+          pdsch_pdu->rnti,
+          pdsch_pdu->pduIndex,
+          pdsch_pdu->BWPSize,
+          pdsch_pdu->BWPStart,
+          pdsch_pdu->SubcarrierSpacing,
+          pdsch_pdu->CyclicPrefix,
+          pdsch_pdu->NrOfCodewords,
+          pdsch_pdu->targetCodeRate[0],
+          pdsch_pdu->qamModOrder[0],
+          pdsch_pdu->mcsIndex[0],
+          pdsch_pdu->mcsTable[0],
+          pdsch_pdu->rvIndex[0],
+          pdsch_pdu->TBSize[0],
+          pdsch_pdu->dataScramblingId,
+          pdsch_pdu->nrOfLayers,
+          pdsch_pdu->transmissionScheme,
+          pdsch_pdu->refPoint,
+          pdsch_pdu->dlDmrsSymbPos,
+          pdsch_pdu->dmrsConfigType,
+          pdsch_pdu->SCID,
+          pdsch_pdu->dlDmrsScramblingId,
+          pdsch_pdu->numDmrsCdmGrpsNoData,
+          pdsch_pdu->dmrsPorts,
+          pdsch_pdu->resourceAlloc,
+          pdsch_pdu->rbStart,
+          pdsch_pdu->rbSize,
+          pdsch_pdu->VRBtoPRBMapping,
+          pdsch_pdu->StartSymbolIndex,
+          pdsch_pdu->NrOfSymbols,
+          pdsch_pdu->maintenance_parms_v3.tbSizeLbrmBytes,
+          pdsch_pdu->maintenance_parms_v3.ldpcBaseGraph,
+          pdsch_pdu->precodingAndBeamforming.num_prgs,
+          pdsch_pdu->precodingAndBeamforming.prg_size,
+          pdsch_pdu->precodingAndBeamforming.dig_bf_interfaces,
+          pdsch_pdu->precodingAndBeamforming.prgs_list[0].pm_idx,
+          pdsch_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx,
+          pdsch_pdu->dataScramblingId);
+
+  if (pdsch_pdu->rnti != 0xFFFF)
+  LOG_A(NR_MAC,
+        "BWPStart: %d, BWPSize: %d, rbStart: %d, rbSize: %d, StartSymbolIndex: %d, NrOfSymbols: %d, mcsIndex: %d, mcsTable: %d, "
+        "refPoint: %d, TBSize: %d\n",
+        pdsch_pdu->BWPStart,
+        pdsch_pdu->BWPSize,
+        pdsch_pdu->rbStart,
+        pdsch_pdu->rbSize,
+        pdsch_pdu->StartSymbolIndex,
+        pdsch_pdu->NrOfSymbols,
+        pdsch_pdu->mcsIndex[0],
+        pdsch_pdu->mcsTable[0],
+        pdsch_pdu->refPoint,
+        pdsch_pdu->TBSize[0]);
+
   return pdsch_pdu;
 }
 
@@ -1089,7 +1183,7 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE
     harq->is_waiting = true;
   }
   UE->mac_stats.dl.rounds[harq->round]++;
-  LOG_D(NR_MAC,
+  LOG_I(NR_MAC,
         "%4d.%2d [DLSCH/PDSCH/PUCCH] RNTI %04x DCI L %d start %3d RBs %3d startSymbol %2d nb_symbol %2d dmrspos %x MCS %2d nrOfLayers %d TBS %4d HARQ PID %2d round %d RV %d NDI %d dl_data_to_ULACK %d (%d.%d) PUCCH allocation %d TPC %d\n",
         frame,
         slot,

@@ -600,12 +600,16 @@ int get_cce_index(const gNB_MAC_INST *nrmac,
   int agg_level_search_order[NUM_PDCCH_AGG_LEVELS];
   determine_aggregation_level_search_order(agg_level_search_order, pdcch_cl_adjust);
   int nr_of_candidates;
+
+  LOG_E(NR_PHY, "get_cce_index rnti %d\n", rnti);
+
   for (int i = 0; i < NUM_PDCCH_AGG_LEVELS; i++) {
     find_aggregation_candidates(aggregation_level, &nr_of_candidates, ss, 1 << agg_level_search_order[i]);
     if (nr_of_candidates > 0)
       break;
   }
   int CCEIndex = find_pdcch_candidate(nrmac, CC_id, *aggregation_level, nr_of_candidates, beam_idx, sched_pdcch, coreset, Y);
+  LOG_E(NR_PHY, "get_cce_index CCEIndex %d *aggregation_level %d nr_of_candidates %d\n", CCEIndex, *aggregation_level, nr_of_candidates);
   return CCEIndex;
 }
 
@@ -880,6 +884,7 @@ dci_pdu_rel15_t prepare_dci_dl_payload(const gNB_MAC_INST *gNB_mac,
     else
       riv_bwp = UE->sc_info.initial_dl_BWPSize;
   }
+//if (rnti_type == TYPE_RA_RNTI_) riv_bwp = 48;
   dci_payload.frequency_domain_assignment.val = PRBalloc_to_locationandbandwidth0(pdsch_pdu->rbSize, pdsch_pdu->rbStart, riv_bwp);
   if (rnti_type == TYPE_SI_RNTI_) {
     dci_payload.system_info_indicator = !is_sib1;
@@ -2897,6 +2902,7 @@ void configure_UE_BWP(gNB_MAC_INST *nr_mac,
     // setting PDCCH related structures for RA
     struct NR_PDCCH_ConfigCommon__commonSearchSpaceList *commonSearchSpaceList = NULL;
     NR_SearchSpaceId_t ra_SearchSpace = 0;
+//#if 0
     if(dl_bwp) {
       commonSearchSpaceList = dl_bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->commonSearchSpaceList;
       ra_SearchSpace = *dl_bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ra_SearchSpace;
@@ -2904,6 +2910,9 @@ void configure_UE_BWP(gNB_MAC_INST *nr_mac,
       commonSearchSpaceList = scc->downlinkConfigCommon->initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->commonSearchSpaceList;
       ra_SearchSpace = *scc->downlinkConfigCommon->initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->ra_SearchSpace;
     }
+//#endif
+//      commonSearchSpaceList = scc->downlinkConfigCommon->initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->commonSearchSpaceList;
+//      ra_SearchSpace = 1;
     AssertFatal(commonSearchSpaceList->list.count > 0, "common SearchSpace list has 0 elements\n");
     for (int i = 0; i < commonSearchSpaceList->list.count; i++) {
       NR_SearchSpace_t *ss = commonSearchSpaceList->list.array[i];

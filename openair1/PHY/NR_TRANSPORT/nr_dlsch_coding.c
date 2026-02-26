@@ -180,7 +180,12 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       AssertFatal((A / 8) + 3 <= max_bytes, "A %d is too big (A/8+3 = %d > %d)\n", A, (A / 8) + 3, max_bytes);
       memcpy(dlsch->b, a, (A / 8) + 3); // using 3 bytes to mimic the case of 24 bit crc
     }
-
+if (rel15->rnti != SI_RNTI) {
+printf("encode [%d]:", B);
+for (int i = 0; i < B >> 3; i++) printf (" %2.2x", (unsigned char)a[i]);
+printf("\n");
+fflush(stdout);
+}
     nrLDPC_TB_encoding_parameters_t *TB_parameters = &TBs[i];
 
     // The harq_pid is not unique among the active HARQ processes in the instance so we use i instead

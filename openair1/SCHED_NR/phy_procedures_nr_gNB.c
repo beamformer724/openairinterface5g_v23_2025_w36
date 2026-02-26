@@ -326,6 +326,15 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
     LOG_D(PHY, "PDSCH generation started (%d) in frame %d.%d\n", num_pdsch, frame, slot);
     nr_generate_pdsch(gNB, num_pdsch, gNB->dlsch, frame, slot);
   }
+  if (num_pdsch > 0) {
+  DevAssert(gNB->common_vars.num_beams_period == 1);
+  T(T_GNB_PHY_DL_OUTPUT_SIGNAL_PRE_ROTATION,
+    T_INT(0),
+    T_INT(frame),
+    T_INT(slot),
+    T_INT(0),
+    T_BUFFER(&gNB->common_vars.txdataF[0][0][txdataF_offset], fp->samples_per_slot_wCP * sizeof(int32_t)));
+  }
 
   //apply the OFDM symbol rotation here
   start_meas(&gNB->phase_comp_stats);
@@ -1119,7 +1128,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
     if (dB_fixed_x10(pusch_vars->ulsch_power_tot) < dB_fixed_x10(pusch_vars->ulsch_noise_power_tot) + gNB->pusch_thres) {
       NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, ulsch->rnti);
 
-      LOG_D(PHY,
+      LOG_E(PHY,
             "PUSCH not detected in %d.%d (%d,%d,%d)\n",
             frame_rx,
             slot_rx,
@@ -1141,7 +1150,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
         continue;
       }
     } else {
-      LOG_D(PHY,
+      LOG_E(PHY,
             "PUSCH detected in %d.%d (%d,%d,%d)\n",
             frame_rx,
             slot_rx,

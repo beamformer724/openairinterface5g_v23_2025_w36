@@ -92,17 +92,19 @@ void nr_generate_dci(PHY_VARS_gNB *gNB,
                                         frame_parms->symbols_per_slot,
                                         bitmap);
 
-    LOG_D(NR_PHY_DCI, "pdcch: Coreset rb_offset %d, nb_rb %d BWP Start %d\n", rb_offset, n_rb, pdcch_pdu_rel15->BWPStart);
-    LOG_D(NR_PHY_DCI,
+if (dci_pdu->RNTI!=0xFFFF) {
+    LOG_E(NR_PHY_DCI, "pdcch: Coreset rb_offset %d, nb_rb %d BWP Start %d\n", rb_offset, n_rb, pdcch_pdu_rel15->BWPStart);
+    LOG_E(NR_PHY_DCI,
           "pdcch: Coreset starting subcarrier %d on symbol %d (%d symbols)\n",
           cset_start_sc,
           cset_start_symb,
           cset_nsymb);
+}
     // DMRS length is per OFDM symbol
     uint32_t dmrs_length = (n_rb+pdcch_pdu_rel15->BWPStart)*6; //2(QPSK)*3(per RB)*6(REG per CCE)
     uint32_t encoded_length = dci_pdu->AggregationLevel*108; //2(QPSK)*9(per RB)*6(REG per CCE)
     if (dci_pdu->RNTI != 0xFFFF)
-      LOG_D(NR_PHY_DCI,
+      LOG_E(NR_PHY_DCI,
             "DL_DCI : rb_offset %d, nb_rb %d, DMRS length per symbol %d\t DCI encoded length %d (precoder_granularity %d, "
             "reg_mapping %d), Scrambling_Id %d, ScramblingRNTI %x, PayloadSizeBits %d AggregationLevel %d\n",
             rb_offset,
@@ -143,6 +145,32 @@ void nr_generate_dci(PHY_VARS_gNB *gNB,
     uint16_t n_RNTI = dci_pdu->RNTI;
     uint16_t Nid    = dci_pdu->ScramblingId;
     uint16_t scrambling_RNTI = dci_pdu->ScramblingRNTI;
+
+if (n_RNTI!= 0xffff) {
+  printf("dci for %d (%d bits):", n_RNTI, dci_pdu->PayloadSizeBits);
+#if 1
+  printf(" [");
+  for (int i = 0; i < (dci_pdu->PayloadSizeBits+7) / 8; i++) {
+    printf(" %2.2x", ((unsigned char *)(dci_pdu->Payload))[i]);
+  }
+  printf("]  ");
+#endif
+{
+  int arraySize = dci_pdu->PayloadSizeBits;
+  uint32_t *in = (uint32_t*)dci_pdu->Payload;
+  const uint arrayInd = ceil(arraySize / 32.0);
+  for (int i = 0; i < (arrayInd - 1); i++) {
+    for (int j = 0; j < 32; j++) {
+      printf("%d", (in[i] >> j) & 1);
+    }
+  }
+
+  for (int j = 0; j < arraySize - ((arrayInd - 1) * 32); j++)
+    printf("%d", (in[(arrayInd - 1)] >> j) & 1);
+}
+  printf("\n");
+  fflush(stdout);
+}
 
     polar_encoder_fast((uint64_t*)dci_pdu->Payload, (void*)encoder_output, n_RNTI, 1, 
                        NR_POLAR_DCI_MESSAGE_TYPE, dci_pdu->PayloadSizeBits, dci_pdu->AggregationLevel);

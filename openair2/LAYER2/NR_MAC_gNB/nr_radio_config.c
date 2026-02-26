@@ -1007,6 +1007,8 @@ void nr_rrc_config_dl_tda(struct NR_PDSCH_TimeDomainResourceAllocationList *pdsc
   int len_coreset = 1;
   if (curr_bwp < 48)
     len_coreset = 2;
+/* to remove: is there to force coreset len to 2 to test ssb at 0 in fr2 for which we must use coreset len 2 */
+//len_coreset = 2;
   // setting default TDA for DL with TDA index 0
   struct NR_PDSCH_TimeDomainResourceAllocation *timedomainresourceallocation = CALLOC(1,sizeof(NR_PDSCH_TimeDomainResourceAllocation_t));
   // k0: Slot offset between DCI and its scheduled PDSCH (see TS 38.214 clause 5.1.2.1) When the field is absent the UE applies the value 0.
@@ -1779,16 +1781,26 @@ static NR_BWP_Downlink_t *config_downlinkBWP(const NR_ServingCellConfigCommon_t 
     agg_level_candidates[PDCCH_AGG_LEVEL16] = NR_SearchSpace__nrofCandidates__aggregationLevel16_n0;
     ss = rrc_searchspace_config(true, searchspaceid, coreset->controlResourceSetId, agg_level_candidates);
   }
+#if 0
+    agg_level_candidates[PDCCH_AGG_LEVEL1] = NR_SearchSpace__nrofCandidates__aggregationLevel1_n0;
+    agg_level_candidates[PDCCH_AGG_LEVEL2] = NR_SearchSpace__nrofCandidates__aggregationLevel2_n0;
+    agg_level_candidates[PDCCH_AGG_LEVEL4] = NR_SearchSpace__nrofCandidates__aggregationLevel4_n1;
+    agg_level_candidates[PDCCH_AGG_LEVEL8] = NR_SearchSpace__nrofCandidates__aggregationLevel8_n0;
+    agg_level_candidates[PDCCH_AGG_LEVEL16] = NR_SearchSpace__nrofCandidates__aggregationLevel16_n0;
+    ss = rrc_searchspace_config(true, searchspaceid, coreset->controlResourceSetId, agg_level_candidates);
+#endif
   asn1cSeqAdd(&bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->commonSearchSpaceList->list, ss);
 
   bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->searchSpaceSIB1=NULL;
   bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->searchSpaceOtherSystemInformation=NULL;
   bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->pagingSearchSpace=NULL;
   bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ra_SearchSpace=NULL;
+//#if 0
   if(!is_SA) {
     bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ra_SearchSpace=calloc(1,sizeof(*bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ra_SearchSpace));
     *bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ra_SearchSpace=ss->searchSpaceId;
   }
+//#endif
   bwp->bwp_Common->pdcch_ConfigCommon->choice.setup->ext1=NULL;
   bwp->bwp_Common->pdsch_ConfigCommon=calloc(1,sizeof(*bwp->bwp_Common->pdsch_ConfigCommon));
   bwp->bwp_Common->pdsch_ConfigCommon->present = NR_SetupRelease_PDSCH_ConfigCommon_PR_setup;
@@ -2834,8 +2846,8 @@ NR_BCCH_DL_SCH_Message_t *get_SIB1_NR(const NR_ServingCellConfigCommon_t *scc,
               "expected commonSearchSpaceList to be populated through SCC\n");
   AssertFatal(initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->searchSpaceSIB1 != NULL,
               "expected searchSpaceSIB1 to be populated through SCC\n");
-  AssertFatal(initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->ra_SearchSpace != NULL,
-              "expected ra_SearchSpace to be populated through SCC\n");
+  //AssertFatal(initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->ra_SearchSpace != NULL,
+  //            "expected ra_SearchSpace to be populated through SCC\n");
   AssertFatal(initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->pagingSearchSpace != NULL,
               "expected pagingSearchSpace to be populated through SCC\n");
   AssertFatal(initialDownlinkBWP->pdcch_ConfigCommon->choice.setup->searchSpaceOtherSystemInformation != NULL,
@@ -3518,6 +3530,18 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
   SpCellConfig->reconfigurationWithSync = NULL;
   SpCellConfig->rlmInSyncOutOfSyncThreshold = NULL;
   SpCellConfig->rlf_TimersAndConstants = NULL;
+  SpCellConfig->rlf_TimersAndConstants =
+      calloc(1, sizeof(*SpCellConfig->rlf_TimersAndConstants));
+  SpCellConfig->rlf_TimersAndConstants->present = NR_SetupRelease_RLF_TimersAndConstants_PR_setup;
+  SpCellConfig->rlf_TimersAndConstants->choice.setup =
+      calloc(1, sizeof(*SpCellConfig->rlf_TimersAndConstants->choice.setup));
+  SpCellConfig->rlf_TimersAndConstants->choice.setup->t310 = NR_RLF_TimersAndConstants__t310_ms4000;
+  SpCellConfig->rlf_TimersAndConstants->choice.setup->n310 = NR_RLF_TimersAndConstants__n310_n20;
+  SpCellConfig->rlf_TimersAndConstants->choice.setup->n311 = NR_RLF_TimersAndConstants__n311_n1;
+  SpCellConfig->rlf_TimersAndConstants->choice.setup->ext1 =
+      calloc(1, sizeof(*SpCellConfig->rlf_TimersAndConstants->choice.setup->ext1));
+  SpCellConfig->rlf_TimersAndConstants->choice.setup->ext1->t311 =
+      NR_RLF_TimersAndConstants__ext1__t311_ms30000;
 
   NR_ServingCellConfig_t *configDedicated = calloc(1, sizeof(*configDedicated));
   configDedicated->uplinkConfig = calloc(1, sizeof(*configDedicated->uplinkConfig));
@@ -3545,6 +3569,8 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
   int first_active_bwp = 0;
   if (configuration->num_additional_bwps > 0)
     first_active_bwp = configuration->first_active_bwp > 0 ? 1 : 0;
+
+//first_active_bwp = 0;  // deactivate 2026-02-16
 
   asn1cCallocOne(configDedicated->firstActiveDownlinkBWP_Id, first_active_bwp);
   asn1cCallocOne(uplinkConfig->firstActiveUplinkBWP_Id, first_active_bwp);
@@ -3574,6 +3600,7 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
                                                                     uid,
                                                                     first_active_bwp,
                                                                     bitmap);
+configDedicated->csi_MeasConfig = NULL;
 
   fill_harq_IEs(configDedicated, configuration->num_dlharq, configuration->num_ulharq, first_active_bwp);
   SpCellConfig->spCellConfigDedicated = configDedicated;
@@ -3792,8 +3819,10 @@ NR_CellGroupConfig_t *update_cellGroupConfig_for_BWP_switch(NR_CellGroupConfig_t
   NR_SpCellConfig_t *spCellConfig = cellGroupConfig->spCellConfig;
   NR_ServingCellConfig_t *configDedicated = spCellConfig->spCellConfigDedicated;
   *configDedicated->firstActiveDownlinkBWP_Id = new_bwp != 0;  // 1 for any BWP != 0
+//*configDedicated->firstActiveDownlinkBWP_Id = 0;
   NR_UplinkConfig_t *uplinkConfig = configDedicated->uplinkConfig;
   *uplinkConfig->firstActiveUplinkBWP_Id = new_bwp != 0;  // 1 for any BWP != 0
+//*uplinkConfig->firstActiveUplinkBWP_Id = 0;
   nr_mac_config_t local_config = *configuration;
   long ul_maxMIMO_Layers = set_ul_max_layers(configuration, uecap);
   local_config.first_active_bwp = new_bwp;
@@ -3875,6 +3904,7 @@ void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
     pdsch_servingcellconfig->ext3->downlinkHARQ_FeedbackDisabled_r17->choice.setup.buf[3] = 0xFF;
   }
 
+#if 0
   NR_CSI_MeasConfig_t *csi_MeasConfig = spCellConfigDedicated->csi_MeasConfig->choice.setup;
   for (int report = 0; report < csi_MeasConfig->csi_ReportConfigToAddModList->list.count; report++) {
     NR_CSI_ReportConfig_t *csirep = csi_MeasConfig->csi_ReportConfigToAddModList->list.array[report];
@@ -3888,6 +3918,7 @@ void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
                                                                                                scc,
                                                                                                configuration->max_num_rsrp);
   }
+#endif
 
   NR_UplinkConfig_t *uplinkConfig = spCellConfigDedicated->uplinkConfig;
   long maxMIMO_Layers = set_ul_max_layers(configuration, uecap);
@@ -3950,7 +3981,7 @@ void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
   }
   if (bwp_Dedicated) {
     set_dl_mcs_table(scs, configuration->force_256qam_off ? NULL : uecap, bwp_Dedicated, scc);
-    update_cqitables(bwp_Dedicated->pdsch_Config, csi_MeasConfig);
+//    update_cqitables(bwp_Dedicated->pdsch_Config, csi_MeasConfig);
   }
 }
 
@@ -4058,6 +4089,7 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
 
   // Downlink BWPs
   int firstActiveDownlinkBWP_Id = 1;
+//firstActiveDownlinkBWP_Id = 0;        // deactivate 2026-02-16
   configDedicated->downlinkBWP_ToAddModList = calloc(1, sizeof(*configDedicated->downlinkBWP_ToAddModList));
   NR_BWP_Downlink_t *bwp = config_downlinkBWP(servingcellconfigcommon,
                                               uecap,
@@ -4070,14 +4102,18 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
   *configDedicated->firstActiveDownlinkBWP_Id = firstActiveDownlinkBWP_Id;
   configDedicated->defaultDownlinkBWP_Id = calloc(1, sizeof(*configDedicated->defaultDownlinkBWP_Id));
   *configDedicated->defaultDownlinkBWP_Id = 1;
+//*configDedicated->defaultDownlinkBWP_Id = 0;
+//configDedicated->downlinkBWP_ToAddModList = NULL;
 
   // Uplink BWPs
   int firstActiveUplinkBWP_Id = 1;
+//firstActiveUplinkBWP_Id = 0;    // deactivate 2026-02-16
   ulConfig->uplinkBWP_ToAddModList = calloc(1, sizeof(*ulConfig->uplinkBWP_ToAddModList));
   NR_BWP_Uplink_t *ubwp = config_uplinkBWP(false, uid, maxMIMO_Layers, configuration, servingcellconfigcommon, uecap);
   asn1cSeqAdd(&ulConfig->uplinkBWP_ToAddModList->list, ubwp);
   ulConfig->firstActiveUplinkBWP_Id = calloc(1, sizeof(*ulConfig->firstActiveUplinkBWP_Id));
   *ulConfig->firstActiveUplinkBWP_Id = firstActiveUplinkBWP_Id;
+//ulConfig->uplinkBWP_ToAddModList = NULL;
 
   configDedicated->bwp_InactivityTimer = NULL;
   configDedicated->downlinkBWP_ToReleaseList = NULL;
