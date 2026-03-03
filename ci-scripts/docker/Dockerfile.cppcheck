@@ -24,7 +24,7 @@
 #   Valid for Ubuntu 22.04
 #
 #---------------------------------------------------------------------
-FROM ubuntu:focal AS oai-cppcheck
+FROM ubuntu:noble AS oai-cppcheck
 
 
 ENV DEBIAN_FRONTEND=noninteractive
