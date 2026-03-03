@@ -73,12 +73,23 @@ class StaticCodeAnalysis():
 		file = archiveArtifact(cmd, ctx, f'{logDir}/cppcheck.txt')
 		cmd.close()
 
-        # TODO grep in file
+		errors = []
+		warnings = []
+		with open(file, mode='r') as file:
+			for line in file:
+				if re.search(r'error:', line):
+					errors.append(f"=> {line.strip()}")
+				if re.search(r'warning:', line):
+					warnings.append(f"=> {line.strip()}")
 
-		HTML.CreateHtmlTestRowQueue('N/A', 'OK', [])
+		errors = "errors:\n" + "\n".join(errors)
+		success = len(errors) == 0
+		HTML.CreateHtmlTestRowQueue('N/A', 'OK' if success else 'KO', [errors])
+		warnings = "warnings:\n" + "\n".join(warnings)
+		HTML.CreateHtmlTestRowQueue('N/A', 'OK', [warnings])
 		logging.info('\u001B[1m Static Code Analysis Pass\u001B[0m')
 
-		return True
+		return success
 
 	def LicenceAndFormattingCheck(self, ctx, node, HTML):
 		# Workspace is no longer recreated from scratch.
