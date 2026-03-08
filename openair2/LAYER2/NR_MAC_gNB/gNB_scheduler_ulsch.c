@@ -2309,7 +2309,8 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
                                         int harq_round,
                                         int fh,
                                         int rnti,
-                                        nr_beam_mode_t beam_mode)
+                                        nr_beam_mode_t beam_mode,
+                                        int beam_pol_offset)
 {
   nfapi_nr_pusch_pdu_t *pusch_pdu = &future_ul_tti_req->pdus_list[future_ul_tti_req->n_pdus].pusch_pdu;
   memset(pusch_pdu, 0, sizeof(nfapi_nr_pusch_pdu_t));
@@ -2358,9 +2359,19 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
   // Beamforming
   pusch_pdu->beamforming.num_prgs = 1;
   pusch_pdu->beamforming.prg_size = pusch_pdu->bwp_size;
-  pusch_pdu->beamforming.dig_bf_interface = 1;
-  pusch_pdu->beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx =
-      convert_to_fapi_beam(UE->UE_beam_index, beam_mode);
+  
+  // Populate multiple dig_bf_interfaces for dual-polarization when nLayers > 1
+  uint16_t base_beam = convert_to_fapi_beam(UE->UE_beam_index, beam_mode);
+  if (pusch_pdu->nrOfLayers > 1 && beam_pol_offset > 0) {
+    pusch_pdu->beamforming.dig_bf_interface = pusch_pdu->nrOfLayers;
+    for (int layer = 0; layer < pusch_pdu->nrOfLayers; layer++) {
+      pusch_pdu->beamforming.prgs_list[0].dig_bf_interface_list[layer].beam_idx = 
+          base_beam + (layer * beam_pol_offset);
+    }
+  } else {
+    pusch_pdu->beamforming.dig_bf_interface = 1;
+    pusch_pdu->beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = base_beam;
+  }
   /* TRANSFORM PRECODING --------------------------------------------------------*/
   if (pusch_pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled) {
     // U as specified in section 6.4.1.1.1.2 in 38.211, if sequence hopping and group hopping are disabled
@@ -2519,7 +2530,8 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac, post_process_pusch_t *pusch, NR_UE
                                                       cur_harq->round,
                                                       current_BWP->pusch_Config && current_BWP->pusch_Config->frequencyHopping,
                                                       UE->rnti,
-                                                      nr_mac->beam_info.beam_mode);
+                                                      nr_mac->beam_info.beam_mode,
+                                                      nr_mac->beam_info.beam_id_polarization_offset);
   req->n_pdus += 1;
 
   // Calculate the normalized tx_power for PHR
