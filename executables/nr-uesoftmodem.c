@@ -285,7 +285,7 @@ int main(int argc, char **argv)
   itti_init(TASK_MAX, tasks_info);
 
   init_opt();
- nrLDPC_coding_interface_t nrLDPC_coding_interface = {0};
+  nrLDPC_coding_interface_t nrLDPC_coding_interface = {0};
 
   int ret_loader = load_nrLDPC_coding_interface(NULL, &nrLDPC_coding_interface);
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
