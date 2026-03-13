@@ -377,12 +377,11 @@ int nr_get_ssb_start_sc(int scs,
                         int ssb_sco,
                         frequency_range_t freq_range);
 
-#define MAX_FA_BLOCKS 10
+bool find_next_rb_block(uint32_t *bitmap32, int size, int *pos, int *start, int *end);
 typedef struct {
-  int start[MAX_FA_BLOCKS];
-  int end[MAX_FA_BLOCKS];
+  int first_rb;
+  int last_rb;
   int num_rbs;
-  int num_blocks;
   uint8_t bitmap[36];
 } freq_alloc_bitmap_t;
 bool check_rb_in_bitmap(const freq_alloc_bitmap_t *alloc, int rb);

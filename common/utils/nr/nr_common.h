@@ -231,7 +231,31 @@ static inline int get_num_dmrs(uint16_t dmrs_mask )
   return(num_dmrs);
 }
 
-static inline int count_bits(uint8_t *arr, int sz)
+static inline int get_first_bit_index(const uint8_t *arr, int sz)
+{
+  AssertFatal(sz % sizeof(int) == 0, "to implement if needed\n");
+  uint *ptr = (uint *)arr;
+  int num_elements = sz / sizeof(uint);
+  for (int i = 0; i < num_elements; i++) {
+    if (ptr[i] != 0)
+      return (i * 32) + __builtin_ctz(ptr[i]);
+  }
+  return -1; // No bits set
+}
+
+static inline int get_last_bit_index(const uint8_t *arr, int sz)
+{
+  AssertFatal(sz % sizeof(int) == 0, "to implement if needed\n");
+  uint *ptr = (uint *)arr;
+  int num_elements = sz / sizeof(uint);
+  for (int i = num_elements - 1; i >= 0; i--) {
+    if (ptr[i] != 0)
+      return (i * 32) + (31 - __builtin_clz(ptr[i]));
+  }
+  return -1; // No bits set
+}
+
+static inline int count_bits(const uint8_t *arr, int sz)
 {
   AssertFatal(sz % sizeof(int) == 0, "to implement if needed\n");
   int ret = 0;

@@ -430,30 +430,10 @@ void nr_scale_channel(int size, int ch_estimates_ext[][size], int symb, uint32_t
 freq_alloc_bitmap_t set_start_end_from_bitmap(int size, int alloc_size, const uint8_t bitmap[alloc_size])
 {
   freq_alloc_bitmap_t alloc = {
-    .num_rbs = 0,
-    .num_blocks = 0
+    .num_rbs = count_bits(bitmap, alloc_size),
+    .first_rb = get_first_bit_index(bitmap, alloc_size),
+    .last_rb = get_last_bit_index(bitmap, alloc_size)
   };
-
-  bool pos_bit = false;
-  for (int i = 0; i < size; i++) {
-    if ((bitmap[i / 8] >> i % 8) & 0x1) {
-      if (!pos_bit) {
-        pos_bit = true;
-        alloc.start[alloc.num_blocks] = i;
-        AssertFatal(alloc.num_blocks < MAX_FA_BLOCKS, "Number of type0 PDSCH RBG exceeting %d\n", MAX_FA_BLOCKS);
-        alloc.num_blocks++;
-      }
-      alloc.num_rbs++;
-    } else {
-      if (pos_bit) {
-        pos_bit = false;
-        alloc.end[alloc.num_blocks - 1] = i - 1;
-      }
-    }
-  }
-  if (pos_bit)
-    alloc.end[alloc.num_blocks - 1] = size - 1;
-  AssertFatal(alloc.num_blocks > 0, "Frequency allocation bitmap empty\n");
   memcpy(alloc.bitmap, bitmap, alloc_size * sizeof(uint8_t));
   return alloc;
 }
@@ -462,9 +442,8 @@ freq_alloc_bitmap_t set_bitmap_from_start_size(int start, int size)
 {
   freq_alloc_bitmap_t alloc = {
     .num_rbs = size,
-    .num_blocks = 1,
-    .start[0] = start,
-    .end[0] = start + size - 1
+    .first_rb = start,
+    .last_rb = start + size - 1
   };
   memset(alloc.bitmap, 0, 36 * sizeof(uint8_t));
   for (int i = start; i < size + start; i++)
@@ -475,6 +454,51 @@ freq_alloc_bitmap_t set_bitmap_from_start_size(int start, int size)
 bool check_rb_in_bitmap(const freq_alloc_bitmap_t *alloc, int rb)
 {
   return (alloc->bitmap[rb / 8] >> (rb % 8)) & 0x01;
+}
+
+/**
+ * Finds the next contiguous block of set bits.
+ * @param bitmap The bit buffer
+ * @param size   Total bits in the buffer
+ * @param pos    Pointer to current bit index (updated by function)
+ * @param start  Output: Start index of the found block
+ * @param end    Output: End index of the found block
+ * @return true if a block was found, false if no more bits are set
+ */
+bool find_next_rb_block(uint32_t *bitmap32, int size, int *pos, int *start, int *end)
+{
+  int idx = *pos;
+  // Find the start of block
+  while (idx < size) {
+    int word_idx = idx / 32;
+    uint32_t word = bitmap32[word_idx] >> (idx % 32);
+    if (word == 0)
+      idx = (word_idx + 1) * 32; // Skip to next word
+    else {
+      idx += __builtin_ctz(word);
+      *start = idx;
+      break;
+    }
+  }
+
+  if (idx >= size)
+    return false; // No more blocks found
+
+  // Find the next end of block
+  while (idx < size) {
+    int word_idx = idx / 32;
+    uint32_t inverted_word = (~bitmap32[word_idx]) >> (idx % 32);
+    if (inverted_word == 0)
+      idx = (word_idx + 1) * 32; // Skip to next word
+    else {
+      idx += __builtin_ctz(inverted_word);
+      break;
+    }
+  }
+
+  *end = (idx > size) ? size - 1 : idx - 1;
+  *pos = idx; // Update position for the next call
+  return true;
 }
 
 void nr_fo_compensation(double fo_Hz, int samples_per_ms, int sample_offset, const c16_t *rxdata_in, c16_t *rxdata_out, int size)
