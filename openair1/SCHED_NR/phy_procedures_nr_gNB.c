@@ -40,6 +40,7 @@
 #include <stdint.h>
 #include <openair1/PHY/TOOLS/phy_scope_interface.h>
 #include "PHY/log_tools.h"
+#include "PHY/phy_digital_beamforming.h"
 
 //#define DEBUG_RXDATA
 //#define SRS_IND_DEBUG
@@ -53,34 +54,23 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
                                nfapi_nr_crc_t *crc,
                                nfapi_nr_rx_data_pdu_t *pdu);
 
-static void nr_fill_indication(PHY_VARS_gNB *gNB,
-                               int frame,
-                               int slot_rx,
-                               int ULSCH_id,
-                               uint8_t harq_pid,
-                               uint8_t crc_flag,
-                               int dtx_flag,
-                               nfapi_nr_crc_t *crc,
-                               nfapi_nr_rx_data_pdu_t *pdu);
-
-void beam_index_allocation(uint16_t fapi_beam_index,
-                           int ant,
-                           int num_ports,
-                           int symbols_per_slot,
-                           int slot,
-                           uint16_t bitmap_symbols,
-                           uint16_t **ant_beam_id_list)
+void update_grid_info(struct nr_grid *grid,
+                      uint16_t port,
+                      uint16_t num_dig_bf,
+                      uint16_t beam_id,
+                      uint16_t start_rb,
+                      uint16_t num_rb,
+                      uint16_t start_symb,
+                      uint16_t num_symb)
 {
-  if (!ant_beam_id_list)
-    return;
-
-  AssertFatal(IS_BIT_SET(fapi_beam_index, 15), "Can't handle preconfigured DBM yet\n");
-  uint16_t ru_beam_idx = fapi_beam_index & 0x7fff;
-  for (int j = 0; j < symbols_per_slot; j++) {
-    if (((bitmap_symbols >> j) & 0x01))
-      for (uint_fast8_t p = 0; p < num_ports; p++)
-        ant_beam_id_list[slot * symbols_per_slot + j][ant + p] = ru_beam_idx;
-  }
+  struct grid_info *info = &grid[port].grid_info[grid[port].num_sections];
+  info->is_straightwire_bf = (num_dig_bf == 0);
+  info->beam_id = beam_id;
+  info->start_prb = start_rb;
+  info->num_prb = num_rb;
+  info->start_symbol = start_symb;
+  info->num_symbols = num_symb;
+  grid[port].num_sections++;
 }
 
 void nr_common_signal_procedures(PHY_VARS_gNB *gNB, int frame, int slot, const nfapi_nr_dl_tti_ssb_pdu *ssb_pdu)
@@ -126,28 +116,19 @@ void nr_common_signal_procedures(PHY_VARS_gNB *gNB, int frame, int slot, const n
             fp->threequarter_fs ? "-E" : "");
   }
   LOG_D(PHY,"SS TX: frame %d, slot %d, start_symbol %d\n", frame, slot, ssb_start_symbol);
-  const nfapi_nr_tx_precoding_and_beamforming_t *pb = &pdu->precoding_and_beamforming;
-  c16_t **txdataF = gNB->common_vars.txdataF;
-  // beam number in a scenario with multiple concurrent beams
-  uint16_t sym_bitmap = SL_to_bitmap(ssb_start_symbol, 4); // 4 ssb symbols
   uint16_t ant_port = (pdu->param_v4.spatialStreamIndexPresent) ? pdu->param_v4.spatialStreamIndex : 0;
-  beam_index_allocation(pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                        ant_port,
-                        1,
-                        fp->symbols_per_slot,
-                        slot,
-                        sym_bitmap,
-                        gNB->common_vars.beam_id);
+  const nfapi_nr_tx_precoding_and_beamforming_t *pb = &pdu->precoding_and_beamforming;
+  c16_t *txdataF = gNB->common_vars.tx_grid_info[ant_port].dataF;
 
-  nr_generate_pss(txdataF[ant_port], gNB->TX_AMP, ssb_start_symbol, cfg, fp);
-  nr_generate_sss(txdataF[ant_port], gNB->TX_AMP, ssb_start_symbol, cfg->cell_config.phy_cell_id.value, fp);
+  nr_generate_pss(txdataF, gNB->TX_AMP, ssb_start_symbol, cfg, fp);
+  nr_generate_sss(txdataF, gNB->TX_AMP, ssb_start_symbol, cfg->cell_config.phy_cell_id.value, fp);
 
   uint16_t slots_per_hf = (fp->slots_per_frame) >> 1;
   int n_hf = slot < slots_per_hf ? 0 : 1;
 
   int hf = fp->Lmax == 4 ? n_hf : 0;
   nr_generate_pbch_dmrs(nr_gold_pbch(fp->Lmax, gNB->gNB_config.cell_config.phy_cell_id.value, hf, ssb_index & 7),
-                        txdataF[ant_port],
+                        txdataF,
                         gNB->TX_AMP,
                         ssb_start_symbol,
                         cfg,
@@ -163,19 +144,18 @@ void nr_common_signal_procedures(PHY_VARS_gNB *gNB, int frame, int slot, const n
   }
 #endif
 
-  nr_generate_pbch(gNB, ssb_pdu, txdataF[ant_port], ssb_start_symbol, n_hf, frame, cfg, fp);
-}
+  nr_generate_pbch(gNB, ssb_pdu, txdataF, ssb_start_symbol, n_hf, frame, cfg, fp);
 
-// clearing beam information to be provided to RU for all slots (DL and UL)
-void clear_slot_beamid(PHY_VARS_gNB *gNB, int slot)
-{
-  LOG_D(PHY, "Clearing beam_id structure for slot %d\n", slot);
-  const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
-  int slot_sz = fp->symbols_per_slot;
-  if (gNB->common_vars.beam_id)
-    for (int i = 0; i < slot_sz; i++) {
-      memset(gNB->common_vars.beam_id[slot * slot_sz + i], 0, fp->nb_antennas_tx * sizeof(**gNB->common_vars.beam_id));
-    }
+  // Update tx grid info for SSB
+  update_grid_info(gNB->common_vars.tx_grid_info,
+                   0,
+                   pb->dig_bf_interfaces,
+                   pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
+                   fp->ssb_start_subcarrier / NR_NB_SC_PER_RB,
+                   // If SSB does not start at RB boundary. TODO: use reMask to specify exact REs in start and end
+                   20 + (fp->ssb_start_subcarrier % NR_NB_SC_PER_RB != 0),
+                   ssb_start_symbol,
+                   4);
 }
 
 static void get_csi_ant_ports_idx(const csi_mapping_parms_t *mapping_parms, uint16_t group_size, uint16_t *start, uint16_t *num)
@@ -209,14 +189,30 @@ static void nr_generate_csi_rs_gNB(PHY_VARS_gNB *gNB, int slot, const nfapi_nr_d
   uint16_t start_port = 0; // Start port of this CSI config
   uint16_t num_ports = 0;
   get_csi_ant_ports_idx(&mapping_parms, get_cdm_group_size(csi_params->cdm_type), &start_port, &num_ports);
-  beam_index_allocation(pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                        ant_port_offset + start_port,
-                        num_ports,
-                        gNB->frame_parms.symbols_per_slot,
-                        slot,
-                        csi_bitmap,
-                        gNB->common_vars.beam_id);
+  /*
+    TODO: update grid info for CSI using reMask to associate different CSI-RS CDM groups on different beams.
+  */
+  for (int p = start_port; p < start_port + num_ports; p++) {
+    for (int s = 0; s < NR_SYMBOLS_PER_SLOT; s++) {
+      if (!IS_BIT_SET(csi_bitmap, s))
+        continue;
+      update_grid_info(gNB->common_vars.tx_grid_info,
+                       p,
+                       pb->dig_bf_interfaces,
+                       pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
+                       csi_params->start_rb,
+                       csi_params->nr_of_rbs,
+                       s,
+                       1);
+    }
+  }
 
+  /* CSI generation is common to UE and gNB. The following array holds pointers to txdataF same as UE. */
+  const int nb_ant = gNB->frame_parms.nb_antennas_tx;
+  c16_t *dataF[nb_ant];
+  for (int i = 0; i < nb_ant; i++) {
+    dataF[i] = gNB->common_vars.tx_grid_info[i].dataF;
+  }
   nr_generate_csi_rs(&gNB->frame_parms,
                      &mapping_parms,
                      gNB->TX_AMP,
@@ -230,7 +226,7 @@ static void nr_generate_csi_rs_gNB(PHY_VARS_gNB *gNB, int slot, const nfapi_nr_d
                      csi_params->scramb_id,
                      csi_params->power_control_offset_ss,
                      csi_params->cdm_type,
-                     gNB->common_vars.txdataF + ant_port_offset);
+                     dataF + ant_port_offset);
 }
 
 void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
@@ -246,9 +242,10 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
   if ((cfg->cell_config.frame_duplex_type.value == TDD) && (nr_slot_select(cfg,frame,slot) == NR_UPLINK_SLOT))
     return;
 
-  // clear the transmit data array and beam index for the current slot
+  // clear the transmit data array for the current slot
   for (int aa = 0; aa < fp->nb_antennas_tx; aa++) {
-    memset(gNB->common_vars.txdataF[aa], 0, fp->samples_per_slot_wCP * sizeof(**gNB->common_vars.txdataF));
+    memset(gNB->common_vars.tx_grid_info[aa].dataF, 0, fp->samples_per_slot_wCP * sizeof(c16_t));
+    gNB->common_vars.tx_grid_info[aa].num_sections = 0;
   }
 
   // Check for PRS slot - section 7.4.1.7.4 in 3GPP rel16 38.211
@@ -261,7 +258,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
       {
         int slot_prs = (slot - i * prs_config->PRSResourceTimeGap + fp->slots_per_frame) % fp->slots_per_frame;
         LOG_D(PHY,"gNB_TX: frame %d, slot %d, slot_prs %d, PRS Resource ID %d\n",frame, slot, slot_prs, rsc_id);
-        nr_generate_prs(slot_prs, gNB->common_vars.txdataF[0], AMP, prs_config, fp);
+        nr_generate_prs(slot_prs, gNB->common_vars.tx_grid_info[0].dataF, AMP, prs_config, fp);
       }
     }
   }
@@ -313,7 +310,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
   for (int aa = 0; aa < fp->nb_antennas_tx; aa++) {
     if (gNB->phase_comp) {
       apply_nr_rotation_TX(fp,
-                           gNB->common_vars.txdataF[aa],
+                           gNB->common_vars.tx_grid_info[aa].dataF,
                            true,
                            fp->symbol_rotation[0],
                            slot,
@@ -326,7 +323,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
       T_INT(frame),
       T_INT(slot),
       T_INT(aa),
-      T_BUFFER(gNB->common_vars.txdataF[aa], fp->samples_per_slot_wCP * sizeof(int32_t)));
+      T_BUFFER(gNB->common_vars.tx_grid_info[aa].dataF, fp->samples_per_slot_wCP * sizeof(int32_t)));
   }
   stop_meas(&gNB->phase_comp_stats);
 }
@@ -1411,6 +1408,7 @@ void nr_save_ul_tti_req(PHY_VARS_gNB *gNB, nfapi_nr_ul_tti_request_t *UL_tti_req
 
   int frame = UL_tti_req->SFN;
   int slot = UL_tti_req->Slot;
+  struct nr_grid_slot nrg = {.frame = frame, .slot = slot};
 
   for (int i = 0; i < UL_tti_req->n_pdus; i++) {
     int type = UL_tti_req->pdus_list[i].pdu_type;
@@ -1438,5 +1436,10 @@ void nr_save_ul_tti_req(PHY_VARS_gNB *gNB, nfapi_nr_ul_tti_request_t *UL_tti_req
         nr_fill_srs(gNB, UL_tti_req->SFN, UL_tti_req->Slot, &UL_tti_req->pdus_list[i].srs_pdu);
         break;
     }
+
+    fill_rx_grid_info(gNB->RU_list[0], frame, slot, &UL_tti_req->pdus_list[i], &nrg);
   }
+  // Send the UL scheduling info in RU to do beamforming when samples are received.
+  if (UL_tti_req->n_pdus)
+    send_rx_grid_info(gNB->RU_list[0], &nrg);
 }

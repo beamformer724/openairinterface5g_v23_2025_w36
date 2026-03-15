@@ -522,9 +522,10 @@ void schedule_nr_prach(module_id_t module_idP, frame_t frameP, slot_t slotP)
                                    beam.idx * num_log_ports,
                                    prach_pdu->param_v4.spatialStreamIndices);
           const uint16_t fapi_beam = convert_to_fapi_beam(beam_index, gNB->beam_info.beam_mode);
-          prach_pdu->beamforming.dig_bf_interface = prach_pdu->param_v4.numSpatialStreamIndices;
+          const uint16_t num_dig_bf = (gNB->beam_info.beam_mode == NO_BEAM_MODE) ? 0 : prach_pdu->param_v4.numSpatialStreamIndices;
+          prach_pdu->beamforming.dig_bf_interface = num_dig_bf;
           fill_dig_bf_interface_list(fapi_beam,
-                                     num_log_ports,
+                                     (num_dig_bf != 0) ? num_log_ports : 0,
                                      beam.idx * num_log_ports,
                                      prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list);
 
@@ -963,7 +964,8 @@ static void nr_generate_Msg3_retransmission(module_id_t module_idP,
                                                    aggregation_level,
                                                    CCEIndex,
                                                    fapi_beam,
-                                                   UE->rnti);
+                                                   UE->rnti,
+                                                   nr_mac->beam_info.beam_mode);
   pdcch_pdu_rel15->numDlDci++;
 
   dci_pdu_rel15_t uldci_payload = {0};
@@ -1360,7 +1362,8 @@ static void prepare_dl_pdus(gNB_MAC_INST *nr_mac,
                                                                          rnti,
                                                                          fapi_beam,
                                                                          1,
-                                                                         pduindex);
+                                                                         pduindex,
+                                                                         nr_mac->beam_info.beam_mode);
 
   /* Fill PDCCH DL DCI PDU */
   nfapi_nr_dl_dci_pdu_t *dci_pdu = prepare_dci_pdu(pdcch_pdu_rel15,
@@ -1371,7 +1374,8 @@ static void prepare_dl_pdus(gNB_MAC_INST *nr_mac,
                                                    aggregation_level,
                                                    CCEIndex,
                                                    fapi_beam,
-                                                   rnti);
+                                                   rnti,
+                                                   nr_mac->beam_info.beam_mode);
   pdcch_pdu_rel15->numDlDci++;
 
   int tpc = 1; // 0dB change, don't know how to determine this.

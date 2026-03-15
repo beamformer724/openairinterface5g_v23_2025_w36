@@ -102,20 +102,6 @@ prach_item_t *nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_n
   prach->frame = SFN;
   prach->slot = Slot;
   prach->num_slots = fmt < 4 ? get_long_prach_dur(fmt, fp->numerology_index) : 1;
-  if (gNB->common_vars.beam_id) {
-    int n_symb = get_nr_prach_duration(prach_pdu->prach_format);
-    AssertFatal(prach_pdu->beamforming.dig_bf_interface < NFAPI_MAX_NUM_BG_IF,
-                "impossible beams size %d\n",
-                prach_pdu->beamforming.dig_bf_interface);
-    for (int i = 0; i < prach_pdu->beamforming.dig_bf_interface; i++) {
-      int fapi_beam_idx = prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list[i].beam_idx;
-      int start_symb = prach_pdu->prach_start_symbol + i * n_symb;
-      int bitmap = SL_to_bitmap(start_symb, n_symb);
-      const uint16_t ant_port = prach_pdu->param_v4.spatialStreamIndices[i];
-      beam_index_allocation(fapi_beam_idx, ant_port, 1, NR_SYMBOLS_PER_SLOT, Slot, bitmap, gNB->common_vars.beam_id);
-      prach->ant_port_idx[i] = ant_port;
-    }
-  }
   prach->pdu = *prach_pdu;
   nfapi_nr_prach_config_t *cfg = &gNB->gNB_config.prach_config;
   nfapi_nr_num_prach_fd_occasions_t *occ = &cfg->num_prach_fd_occasions_list[prach_pdu->num_ra];
@@ -560,6 +546,8 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
         LOG_M("prach_rxF1.m", "prach_rxF1", in->prach_buf[1][occasion], 6144, 1, 1);
       }
       c16_t prachF[dft_sz] __attribute__((aligned(32)));
+
+      // TODO: once DBF is implemented we have to process only one logical antenna port here
       for (int aa = 0; aa < nb_rx; aa++) {
         // Do componentwise product with Xu* on each antenna
         for (int offset = 0; offset < N_ZC; offset++) {
