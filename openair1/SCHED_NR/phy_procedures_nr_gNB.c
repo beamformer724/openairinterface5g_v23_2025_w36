@@ -19,6 +19,7 @@
  *      contact@openairinterface.org
  */
 
+#include "common/utils/fsn.h"
 #include "PHY/defs_gNB.h"
 #include "sched_nr.h"
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
@@ -43,22 +44,14 @@
 
 //#define DEBUG_RXDATA
 //#define SRS_IND_DEBUG
-static void nr_fill_indication(PHY_VARS_gNB *gNB,
-                               int frame,
-                               int slot_rx,
-                               int UE_id,
-                               uint8_t harq_pid,
-                               uint8_t crc_flag,
-                               int dtx_flag,
-                               nfapi_nr_crc_t *crc,
-                               nfapi_nr_rx_data_pdu_t *pdu);
 
-static void nr_fill_indication(PHY_VARS_gNB *gNB,
+static void nr_fill_indication(const PHY_VARS_gNB *gNB,
                                int frame,
                                int slot_rx,
-                               int ULSCH_id,
-                               uint8_t harq_pid,
-                               uint8_t crc_flag,
+                               const NR_gNB_PUSCH *pusch,
+                               const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                               NR_gNB_PHY_STATS_t *stats,
+                               uint8_t *payload,
                                int dtx_flag,
                                nfapi_nr_crc_t *crc,
                                nfapi_nr_rx_data_pdu_t *pdu);
@@ -338,91 +331,33 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
   stop_meas(&gNB->phase_comp_stats);
 }
 
-static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, bool *ulsch_to_decode, NR_UL_IND_t *UL_INFO)
+static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, int *ulsch_to_decode, int nb_pusch, NR_UL_IND_t *UL_INFO)
 {
+  DevAssert(nb_pusch > 0);
   NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
-
-  int nb_pusch = 0;
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-    if (ulsch_to_decode[ULSCH_id]) {
-      nb_pusch++;
-    }
-  }
-
-  if (nb_pusch == 0) {
-    return 0;
-  }
-
-  uint8_t ULSCH_ids[nb_pusch];
-  uint32_t G[nb_pusch];
-  int pusch_id = 0;
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-
-    if (ulsch_to_decode[ULSCH_id]) {
-
-      ULSCH_ids[pusch_id] = ULSCH_id;
-
-      nfapi_nr_pusch_pdu_t *pusch_pdu = &gNB->ulsch[ULSCH_id].harq_process->ulsch_pdu;
-
-      uint16_t nb_re_dmrs;
-      uint16_t start_symbol = pusch_pdu->start_symbol_index;
-      uint16_t number_symbols = pusch_pdu->nr_of_symbols;
-  
-      uint8_t number_dmrs_symbols = 0;
-      for (int l = start_symbol; l < start_symbol + number_symbols; l++)
-        number_dmrs_symbols += ((pusch_pdu->ul_dmrs_symb_pos)>>l)&0x01;
-  
-      if (pusch_pdu->dmrs_config_type==pusch_dmrs_type1)
-        nb_re_dmrs = 6*pusch_pdu->num_dmrs_cdm_grps_no_data;
-      else
-        nb_re_dmrs = 4*pusch_pdu->num_dmrs_cdm_grps_no_data;
-  
-      G[pusch_id] = nr_get_G(pusch_pdu->rb_size,
-                            number_symbols,
-                            nb_re_dmrs,
-                            number_dmrs_symbols, // number of dmrs symbols irrespective of single or double symbol dmrs
-                            gNB->ulsch[ULSCH_id].unav_res,
-                            pusch_pdu->qam_mod_order,
-                            pusch_pdu->nrOfLayers);
-      AssertFatal(G[pusch_id]>0,"G is 0 : rb_size %u, number_symbols %d, nb_re_dmrs %d, number_dmrs_symbols %d, qam_mod_order %u, nrOfLayer %u\n",
-                  pusch_pdu->rb_size,
-                  number_symbols,
-                  nb_re_dmrs,
-                  number_dmrs_symbols, // number of dmrs symbols irrespective of single or double symbol dmrs
-                  pusch_pdu->qam_mod_order,
-                  pusch_pdu->nrOfLayers);
-      LOG_D(PHY,"rb_size %d, number_symbols %d, nb_re_dmrs %d, dmrs symbol positions %d, number_dmrs_symbols %d, qam_mod_order %d, nrOfLayer %d\n",
-            pusch_pdu->rb_size,
-            number_symbols,
-            nb_re_dmrs,
-            pusch_pdu->ul_dmrs_symb_pos,
-            number_dmrs_symbols, // number of dmrs symbols irrespective of single or double symbol dmrs
-            pusch_pdu->qam_mod_order,
-            pusch_pdu->nrOfLayers);
-      pusch_id++;
-    }
-  }
   
   //----------------------------------------------------------
   //--------------------- ULSCH decoding ---------------------
   //----------------------------------------------------------
 
-  int ret_nr_ulsch_decoding = nr_ulsch_decoding(gNB, frame_parms, frame_rx, slot_rx, G, ULSCH_ids, nb_pusch);
+  int ret_nr_ulsch_decoding = nr_ulsch_decoding(gNB, frame_parms, frame_rx, slot_rx, ulsch_to_decode, nb_pusch);
 
   // CRC check per uplink shared channel
-  for (pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ULSCH_ids[pusch_id];
+  for (int pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
+    uint8_t ULSCH_id = ulsch_to_decode[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
     NR_gNB_PUSCH *pusch = &gNB->pusch_vars[ULSCH_id];
     NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
-    nfapi_nr_pusch_pdu_t *pusch_pdu = &ulsch_harq->ulsch_pdu;
+    NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, ulsch->rnti);
+    const nfapi_nr_pusch_pdu_t *pusch_pdu = &ulsch_harq->ulsch_pdu;
 
     bool crc_valid = false;
 
     // if all segments are done
     if (ulsch_harq->processedSegments == ulsch_harq->C) {
       if (ulsch_harq->C > 1) {
-        crc_valid = check_crc(ulsch_harq->b, lenWithCrc(1, (ulsch_harq->TBS) << 3), crcType(1, (ulsch_harq->TBS) << 3));
+        int tbs = pusch_pdu->pusch_data.tb_size;
+        crc_valid = check_crc(ulsch_harq->b, lenWithCrc(1, tbs << 3), crcType(1, tbs << 3));
       } else {
         // When the number of code blocks is 1 (C = 1) and ulsch_harq->processedSegments = 1, we can assume a good TB because of the
         // CRC check made by the LDPC for early termination, so, no need to perform CRC check twice for a single code block
@@ -487,8 +422,8 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
         T_INT((int)dmrs_port), // dmrs_antenna_port
         T_INT((int)pusch_pdu->scid), // dmrs_nscid
         T_INT((int)frame_parms->nb_antennas_rx), // rx antenna
-        T_INT(((ulsch_harq->TBS) << 3)), // number_of_bits
-        T_BUFFER((uint8_t *)((ulsch_harq->b)), ((ulsch_harq->TBS) << 3) / 8)); // data
+        T_INT((pusch_pdu->pusch_data.tb_size << 3)), // number_of_bits
+        T_BUFFER((uint8_t *)((ulsch_harq->b)), pusch_pdu->pusch_data.tb_size)); // data
     }
 #endif
 
@@ -507,9 +442,9 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
             pusch_pdu->pusch_data.new_data_indicator,
             ulsch->active,
             ulsch_harq->round,
-            ulsch_harq->TBS,
+            pusch_pdu->pusch_data.tb_size,
             ulsch->max_ldpc_iterations);
-      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, ULSCH_id, ulsch->harq_pid, 0, 0, crc, pdu);
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, ulsch->harq_process->b, 0, crc, pdu);
       LOG_D(PHY, "ULSCH received ok \n");
       ulsch->active = false;
       ulsch_harq->round = 0;
@@ -528,10 +463,9 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
             ulsch_harq->ulsch_pdu.pusch_data.rv_index,
             ulsch_harq->ulsch_pdu.rb_start,
             ulsch_harq->ulsch_pdu.rb_size,
-            ulsch_harq->TBS);
-      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, ULSCH_id, ulsch->harq_pid, 1, 0, crc, pdu);
+            pusch_pdu->pusch_data.tb_size);
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, NULL, 0, crc, pdu);
       gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_NACK");
-      ulsch->handled = 1;
       LOG_D(PHY, "ULSCH %d in error\n",ULSCH_id);
       ulsch->last_iteration_cnt = ulsch->max_ldpc_iterations; // Setting to max_ldpc_iterations is sufficient given that this variable is only used for checking for failure
     }
@@ -540,24 +474,19 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
   return ret_nr_ulsch_decoding;
 }
 
-static void nr_fill_indication(PHY_VARS_gNB *gNB,
+static void nr_fill_indication(const PHY_VARS_gNB *gNB,
                                int frame,
                                int slot_rx,
-                               int ULSCH_id,
-                               uint8_t harq_pid,
-                               uint8_t crc_flag,
+                               const NR_gNB_PUSCH *pusch,
+                               const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                               NR_gNB_PHY_STATS_t *stats,
+                               uint8_t *payload,
                                int dtx_flag,
                                nfapi_nr_crc_t *crc,
                                nfapi_nr_rx_data_pdu_t *pdu)
 {
-  NR_UL_gNB_HARQ_t *harq_process = gNB->ulsch[ULSCH_id].harq_process;
-  NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, gNB->ulsch[ULSCH_id].rnti);
-  NR_gNB_PUSCH *pusch = &gNB->pusch_vars[ULSCH_id];
-
-  nfapi_nr_pusch_pdu_t *pusch_pdu = &harq_process->ulsch_pdu;
-
   // Get estimated timing advance for MAC
-  const int sync_pos = gNB->ulsch[ULSCH_id].delay.est_delay;
+  const int sync_pos = pusch->delay.est_delay;
 
   // scale the 16 factor in N_TA calculation in 38.213 section 4.2 according to the used FFT size
   uint16_t bw_scaling = 16 * gNB->frame_parms.ofdm_symbol_size / 2048;
@@ -578,14 +507,6 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
   timing_advance_update = max(timing_advance_update, 0);
   timing_advance_update = min(timing_advance_update, 63);
 
-  if (crc_flag == 0)
-    LOG_D(PHY,
-          "%d.%d : Received PUSCH : Estimated timing advance PUSCH is  = %d, timing_advance_update is %d \n",
-          frame,
-          slot_rx,
-          sync_pos,
-          timing_advance_update);
-
   // estimate UL_CQI for MAC
   int SNRtimes10 = dB_fixed_x10(pusch->ulsch_power_tot) - dB_fixed_x10(pusch->ulsch_noise_power_tot);
 
@@ -605,8 +526,8 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
 
   crc->handle = pusch_pdu->handle;
   crc->rnti = pusch_pdu->rnti;
-  crc->harq_id = harq_pid;
-  crc->tb_crc_status = crc_flag;
+  crc->harq_id = pusch_pdu->pusch_data.harq_process_id;
+  crc->tb_crc_status = payload == NULL; // 222.10.02/04: pass 0, fail 1
   crc->num_cb = pusch_pdu->pusch_data.num_cb;
   crc->ul_cqi = cqi;
   crc->timing_advance = timing_advance_update;
@@ -615,22 +536,81 @@ static void nr_fill_indication(PHY_VARS_gNB *gNB,
 
   pdu->handle = pusch_pdu->handle;
   pdu->rnti = pusch_pdu->rnti;
-  pdu->harq_id = harq_pid;
+  pdu->harq_id = pusch_pdu->pusch_data.harq_process_id;
   pdu->ul_cqi = cqi;
   pdu->timing_advance = timing_advance_update;
   pdu->rssi = crc->rssi;
-  if (crc_flag)
-    pdu->pdu_length = 0;
-  else {
-    pdu->pdu_length = harq_process->TBS;
-    pdu->pdu = harq_process->b;
+  pdu->pdu_length = payload != NULL ? pusch_pdu->pusch_data.tb_size : 0;
+  pdu->pdu = payload;
+}
+
+static void update_rb_mask_pucch(uint32_t (*rb_mask_ul)[9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pucch_pdu_t *pucch_pdu)
+{
+  bool is_tdd = gNB->frame_parms.frame_type == TDD;
+  nfapi_nr_max_num_of_symbol_per_slot_t *syms =
+       is_tdd ? gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot].max_num_of_symbol_per_slot_list : NULL;
+  for (int symbol = pucch_pdu->start_symbol_index; symbol < (pucch_pdu->start_symbol_index + pucch_pdu->nr_of_symbols); symbol++) {
+    if (!is_tdd || syms[symbol].slot_config.value == 1) {
+      int start = (symbol < pucch_pdu->start_symbol_index + (pucch_pdu->nr_of_symbols >> 1)) || (pucch_pdu->freq_hop_flag == 0)
+                     ? pucch_pdu->prb_start
+                     : pucch_pdu->second_hop_prb;
+      for (int rb = 0; rb < pucch_pdu->prb_size; rb++) {
+        uint32_t rb2 = rb + pucch_pdu->bwp_start + start;
+        rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
+      }
+    }
   }
+}
+
+static void update_rb_mask_pusch(uint32_t rb_mask_ul[14][9], const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pusch_pdu_t *pusch_pdu)
+{
+  bool is_tdd = gNB->frame_parms.frame_type == TDD;
+  nfapi_nr_max_num_of_symbol_per_slot_t *syms =
+      is_tdd ? gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot].max_num_of_symbol_per_slot_list : NULL;
+
+  uint8_t symbol_start = pusch_pdu->start_symbol_index;
+  uint8_t symbol_end = symbol_start + pusch_pdu->nr_of_symbols;
+  for (int symbol = symbol_start; symbol < symbol_end; symbol++) {
+    if (!is_tdd || syms[symbol].slot_config.value == 1) {
+      for (int rb = 0; rb < pusch_pdu->rb_size; rb++) {
+        uint32_t rb2 = rb + pusch_pdu->rb_start + pusch_pdu->bwp_start;
+        rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
+      }
+    }
+  }
+}
+
+typedef struct {
+  uint32_t (*rb_mask_ul)[9];
+  PHY_VARS_gNB *gNB;
+  fsn_t now;
+} rb_mask_iter_data_t;
+bool pucch_rb_mask_helper(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  rb_mask_iter_data_t *d = user;
+  fsn_t t = {pucch->frame, pucch->slot, d->now.mu};
+  if (!fsn_equal(d->now, t))
+    return false;
+
+  update_rb_mask_pucch(d->rb_mask_ul, d->gNB, d->now.s, &pucch->pucch_pdu);
+  return true; /* check next */
+}
+bool pusch_rb_mask_helper(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *pusch = data;
+  rb_mask_iter_data_t *d = user;
+  fsn_t t = {pusch->frame, pusch->slot, d->now.mu};
+  if (!fsn_equal(d->now, t))
+    return false;
+
+  update_rb_mask_pusch(d->rb_mask_ul, d->gNB, d->now.s, &pusch->pusch_pdu);
+  return true; /* check next */
 }
 
 // Function to fill UL RB mask to be used for N0 measurements
 static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
-                            int frame_rx,
-                            int slot_rx,
+                            fsn_t now,
                             uint32_t rb_mask_ul[14][9],
                             nfapi_nr_max_num_of_symbol_per_slot_t *slot_conf)
 {
@@ -646,55 +626,13 @@ static void fill_ul_rb_mask(PHY_VARS_gNB *gNB,
     }
   }
 
-  for (int i = 0; i < gNB->max_nb_pucch; i++){
-    const NR_gNB_PUCCH_t *pucch = gNB->pucch + i;
-    if (!(pucch && pucch->active && pucch->frame == frame_rx && pucch->slot == slot_rx))
-      continue;
-    const nfapi_nr_pucch_pdu_t *pucch_pdu = &pucch->pucch_pdu;
-    const int start = pucch_pdu->start_symbol_index;
-    LOG_D(PHY,
-          "%d.%d pucch %d : start_symbol %d, nb_symbols %d, prb_size %d\n",
-          frame_rx,
-          slot_rx,
-          i,
-          start,
-          pucch_pdu->nr_of_symbols,
-          pucch_pdu->prb_size);
-    for (int symbol = start; symbol < (start + pucch_pdu->nr_of_symbols); symbol++) {
-      if (gNB->frame_parms.frame_type == FDD || (gNB->frame_parms.frame_type == TDD && slot_conf[symbol].slot_config.value == 1)) {
-        for (int rb = 0; rb < pucch_pdu->prb_size; rb++) {
-          int rb2 =
-              rb + pucch_pdu->bwp_start
-              + ((symbol < start + (pucch_pdu->nr_of_symbols >> 1)) || (pucch_pdu->freq_hop_flag == 0) ? pucch_pdu->prb_start
-                                                                                                       : pucch_pdu->second_hop_prb);
-          rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
-        }
-      }
-    }
-  }
-
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-    NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
-    NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
-    AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
-    if (!(ulsch->active && ulsch->frame == frame_rx && ulsch->slot == slot_rx && !ulsch->handled))
-      continue;
-    uint8_t symbol_start = ulsch_harq->ulsch_pdu.start_symbol_index;
-    uint8_t symbol_end = symbol_start + ulsch_harq->ulsch_pdu.nr_of_symbols;
-    for (int symbol = symbol_start; symbol < symbol_end; symbol++) {
-      if (gNB->frame_parms.frame_type == FDD || (gNB->frame_parms.frame_type == TDD && slot_conf[symbol].slot_config.value == 1)) {
-        LOG_D(PHY, "symbol %d Filling rb_mask_ul rb_size %d\n", symbol, ulsch_harq->ulsch_pdu.rb_size);
-        for (int rb = 0; rb < ulsch_harq->ulsch_pdu.rb_size; rb++) {
-          int rb2 = rb + ulsch_harq->ulsch_pdu.rb_start + ulsch_harq->ulsch_pdu.bwp_start;
-          rb_mask_ul[symbol][rb2 >> 5] |= 1U << (rb2 & 31);
-        }
-      }
-    }
-  }
+  rb_mask_iter_data_t d = {rb_mask_ul, gNB, now};
+  ringbuf_iter_while(&gNB->pucch_queue, pucch_rb_mask_helper, &d);
+  ringbuf_iter_while(&gNB->pusch_queue, pusch_rb_mask_helper, &d);
 
   for (int i = 0; i < gNB->max_nb_srs; i++) {
     NR_gNB_SRS_t *srs = &gNB->srs[i];
-    if (!(srs && srs->active && srs->frame == frame_rx && srs->slot == slot_rx))
+    if (!(srs && srs->active && srs->frame == now.f && srs->slot == now.s))
       continue;
     nfapi_nr_srs_pdu_t *srs_pdu = &srs->srs_pdu;
     const uint8_t l0 = gNB->frame_parms.symbols_per_slot - 1 - srs_pdu->time_start_position;
@@ -970,16 +908,233 @@ void nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
   }
 }
 
+static void handle_pucch(PHY_VARS_gNB *gNB, c16_t **rxdataF, const NR_gNB_PUCCH_job_t *pucch, nfapi_nr_uci_t *uci)
+{
+  const nfapi_nr_pucch_pdu_t *pucch_pdu = &pucch->pucch_pdu;
+
+  switch (pucch_pdu->format_type) {
+    case 0:
+      uci->pdu_type = NFAPI_NR_UCI_FORMAT_0_1_PDU_TYPE;
+      uci->pdu_size = sizeof(nfapi_nr_uci_pucch_pdu_format_0_1_t);
+      nfapi_nr_uci_pucch_pdu_format_0_1_t *uci_pdu_format0 = &uci->pucch_pdu_format_0_1;
+      nr_decode_pucch0(gNB, rxdataF, pucch->frame, pucch->slot, uci_pdu_format0, pucch_pdu);
+      break;
+    case 2:
+      uci->pdu_type = NFAPI_NR_UCI_FORMAT_2_3_4_PDU_TYPE;
+      uci->pdu_size = sizeof(nfapi_nr_uci_pucch_pdu_format_2_3_4_t);
+      nfapi_nr_uci_pucch_pdu_format_2_3_4_t *uci_pdu_format2 = &uci->pucch_pdu_format_2_3_4;
+      nr_decode_pucch2(gNB, rxdataF, pucch->frame, pucch->slot, uci_pdu_format2, pucch_pdu);
+      break;
+    default:
+      AssertFatal(1 == 0, "Only PUCCH formats 0 and 2 are currently supported\n");
+  }
+}
+
+static bool handle_pusch_decode_trigger(PHY_VARS_gNB *gNB, NR_gNB_PUSCH *pusch_vars, NR_gNB_ULSCH_t *ulsch, NR_UL_IND_t *UL_INFO, int *pusch_DTX)
+{
+  NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
+  AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
+  const nfapi_nr_pusch_pdu_t *pdu = &ulsch_harq->ulsch_pdu;
+
+#ifdef DEBUG_RXDATA
+  RU_t *ru = gNB->RU_list[0];
+  int slot_offset = frame_parms->get_samples_slot_timestamp(ulsch->slot, frame_parms, 0);
+  slot_offset -= ru->N_TA_offset;
+  int32_t sample_offset = gNB->common_vars.debugBuff_sample_offset;
+  int16_t buf = (int16_t *)&gNB->common_vars.debugBuff[offset];
+  buf[0] = (int16_t)ulsch->rnti;
+  buf[1] = (int16_t)pdu->rb_size;
+  buf[2] = (int16_t)pdu->rb_start;
+  buf[3] = (int16_t)pdu->nr_of_symbols;
+  buf[4] = (int16_t)pdu->start_symbol_index;
+  buf[5] = (int16_t)pdu->mcs_index;
+  buf[6] = (int16_t)pdu->pusch_data.rv_index;
+  buf[7] = (int16_t)ulsch->harq_pid;
+  memcpy(&gNB->common_vars.debugBuff[gNB->common_vars.debugBuff_sample_offset + 4],
+         &ru->common.rxdata[0][slot_offset],
+         frame_parms->get_samples_per_slot(ulsch->slot, frame_parms) * sizeof(int32_t));
+  gNB->common_vars.debugBuff_sample_offset += (frame_parms->get_samples_per_slot(ulsch->slot, frame_parms) + 1000 + 4);
+  if (gNB->common_vars.debugBuff_sample_offset > ((frame_parms->get_samples_per_slot(ulsch->slot, frame_parms) + 1000 + 2) * 20)) {
+    FILE *f;
+    f = fopen("rxdata_buff.raw", "w");
+    if (f == NULL)
+      exit(1);
+    fwrite((int16_t *)gNB->common_vars.debugBuff,
+           2,
+           (frame_parms->get_samples_per_slot(ulsch->slot, frame_parms) + 1000 + 4) * 20 * 2,
+           f);
+    fclose(f);
+    exit(-1);
+  }
+#endif
+
+  start_meas(&gNB->rx_pusch_stats);
+  nr_rx_pusch_tp(gNB, pusch_vars, pdu, &ulsch->unav_res, ulsch->frame, ulsch->slot, ulsch->beam_nb);
+  pusch_vars->ulsch_power_tot = 0;
+  pusch_vars->ulsch_noise_power_tot = 0;
+  for (int aarx = 0; aarx < gNB->frame_parms.nb_antennas_rx; aarx++) {
+    pusch_vars->ulsch_power_tot += pusch_vars->ulsch_power[aarx];
+    pusch_vars->ulsch_noise_power_tot += pusch_vars->ulsch_noise_power[aarx];
+  }
+  if (dB_fixed_x10(pusch_vars->ulsch_power_tot) < dB_fixed_x10(pusch_vars->ulsch_noise_power_tot) + gNB->pusch_thres) {
+    NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, ulsch->rnti);
+
+    LOG_D(PHY,
+          "PUSCH not detected in %d.%d (%d,%d,%d)\n",
+          ulsch->frame,
+          ulsch->slot,
+          dB_fixed_x10(pusch_vars->ulsch_power_tot),
+          dB_fixed_x10(pusch_vars->ulsch_noise_power_tot),
+          gNB->pusch_thres);
+    pusch_vars->ulsch_power_tot = pusch_vars->ulsch_noise_power_tot;
+    pusch_vars->DTX = 1;
+    if (stats)
+      stats->ulsch_stats.DTX++;
+    if (!get_softmodem_params()->phy_test) {
+      /* in case of phy_test mode, we still want to decode to measure execution time.
+         Therefore, we don't yet call nr_fill_indication, it will be called later */
+      nfapi_nr_crc_t *crc = &UL_INFO->crc_ind.crc_list[UL_INFO->crc_ind.number_crcs++];
+      nfapi_nr_rx_data_pdu_t *rx = &UL_INFO->rx_ind.pdu_list[UL_INFO->rx_ind.number_of_pdus++];
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch_vars, pdu, stats, NULL, 1, crc, rx);
+      (*pusch_DTX)++;
+      gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_DTX");
+      return false;
+    }
+  } else {
+    LOG_D(PHY,
+          "PUSCH detected in %d.%d (%d,%d,%d)\n",
+          ulsch->frame,
+          ulsch->slot,
+          dB_fixed_x10(pusch_vars->ulsch_power_tot),
+          dB_fixed_x10(pusch_vars->ulsch_noise_power_tot),
+          gNB->pusch_thres);
+
+    pusch_vars->DTX = 0;
+  }
+  stop_meas(&gNB->rx_pusch_stats);
+
+  return true;
+}
+
+static bool drop_old_pucch(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  const fsn_t *now = user;
+  const fsn_t t = {pucch->frame, pucch->slot, now->mu};
+  bool drop = fsn_in_the_past(t, *now);
+  if (drop)
+    LOG_E(NR_PHY, "%4d.%2d PUCCH job for UE %04x is in the past (%4d.%2d)\n", now->f, now->s, pucch->pucch_pdu.rnti, t.f, t.s);
+  return drop;
+}
+static bool drop_old_pusch(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *pusch = data;
+  const fsn_t *now = user;
+  const fsn_t t = {pusch->frame, pusch->slot, now->mu};
+  bool drop = fsn_in_the_past(t, *now);
+  if (drop)
+    LOG_E(NR_PHY, "%4d.%2d PUSCH job for UE %04x is in the past (%4d.%2d)\n", now->f, now->s, pusch->pusch_pdu.rnti, t.f, t.s);
+  return drop;
+}
+
+typedef struct {
+  PHY_VARS_gNB *gNB;
+  fsn_t now;
+  nfapi_nr_uci_indication_t *uci_ind;
+} pucch_job_iter_data_t;
+static bool handle_pucch_job(const void *data, void *user)
+{
+  const NR_gNB_PUCCH_job_t *pucch = data;
+  pucch_job_iter_data_t *it = user;
+  const fsn_t t = {pucch->frame, pucch->slot, it->now.mu};
+  if (!fsn_equal(it->now, t))
+    return false; /* abort iteration */
+
+  PHY_VARS_gNB *gNB = it->gNB;
+  c16_t **rxdataF = gNB->common_vars.rxdataF[pucch->beam_nb];
+  nfapi_nr_uci_indication_t *uci_ind = it->uci_ind;
+  nfapi_nr_uci_t *uci = it->uci_ind->uci_list + it->uci_ind->num_ucis;
+  uci_ind->num_ucis += 1;
+  handle_pucch(gNB, rxdataF, pucch, uci);
+  return true; /* check the next element */
+}
+
+struct pusch_job_iter_data_t {
+  PHY_VARS_gNB *gNB;
+  fsn_t now;
+  NR_UL_IND_t *UL_INFO;
+  int *ulsch_idx_to_decode;
+  int *num_pusch;
+  int *pusch_DTX;
+};
+static int find_nr_ulsch_idx(PHY_VARS_gNB *gNB, uint16_t rnti, int pid)
+{
+  AssertFatal(gNB != NULL, "gNB is null\n");
+
+  int16_t first_free_index = -1;
+  for (int i = 0; i < gNB->max_nb_pusch; i++) {
+    const NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[i];
+    AssertFatal(ulsch, "gNB->ulsch[%d] is null\n", i);
+    if (!ulsch->active) {
+      if (first_free_index == -1)
+        first_free_index = i;
+    } else {
+      // if there is already an active ULSCH for this RNTI and HARQ_PID
+      if ((ulsch->harq_pid == pid) && (ulsch->rnti == rnti))
+        return i;
+    }
+  }
+  return first_free_index;
+}
+static bool handle_pusch_job_trigger(const void *data, void *user)
+{
+  const NR_gNB_PUSCH_job_t *job = data;
+  struct pusch_job_iter_data_t *it = user;
+  const fsn_t t = {job->frame, job->slot, it->now.mu};
+  if (!fsn_equal(it->now, t))
+    return false; /* abort iteration */
+
+  const nfapi_nr_pusch_pdu_t *pdu = &job->pusch_pdu;
+  int pid = pdu->pusch_data.harq_process_id;
+  int ULSCH_id = find_nr_ulsch_idx(it->gNB, pdu->rnti, pid);
+  if (ULSCH_id < 0) {
+    LOG_E(NR_PHY, "%4d.%2d cannot handle PUSCH job of RNTI %04x: no space\n", job->frame, job->slot, pdu->rnti);
+    return true; // continue with next
+  }
+  /* (re-)initialize this PUSCH context from job data */
+  NR_gNB_ULSCH_t *ulsch = &it->gNB->ulsch[ULSCH_id];
+  ulsch->active = true;
+  ulsch->frame = it->now.f;
+  ulsch->slot = it->now.s;
+  ulsch->rnti = pdu->rnti;
+  ulsch->harq_pid = pid;
+  ulsch->beam_nb = job->beam_nb;
+  ulsch->harq_process->ulsch_pdu = job->pusch_pdu;
+  if (pdu->pusch_data.new_data_indicator) {
+    ulsch->harq_process->harq_to_be_cleared = true;
+    ulsch->harq_process->round = 0;
+  } else {
+    ulsch->harq_process->round++;
+  }
+  NR_gNB_PUSCH *pusch_vars = &it->gNB->pusch_vars[ULSCH_id];
+  if (handle_pusch_decode_trigger(it->gNB, pusch_vars, ulsch, it->UL_INFO, it->pusch_DTX))
+    it->ulsch_idx_to_decode[(*it->num_pusch)++] = ULSCH_id;
+  return true;
+}
+
 int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, NR_UL_IND_t *UL_INFO)
 {
   /* those variables to log T_GNB_PHY_PUCCH_PUSCH_IQ only when we try to decode */
-  int pucch_decode_done = 0;
-  int pusch_decode_done = 0;
   int pusch_DTX = 0;
 
   const NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
   const uint16_t ofdm_symbol_size = frame_parms->ofdm_symbol_size;
   const uint8_t nb_antennas_rx = frame_parms->nb_antennas_rx;
+
+  fsn_t now = {frame_rx, slot_rx, frame_parms->numerology_index};
+  ringbuf_drop_while(&gNB->pucch_queue, drop_old_pucch, &now);
+  ringbuf_drop_while(&gNB->pusch_queue, drop_old_pusch, &now);
+
   LOG_D(PHY,"phy_procedures_gNB_uespec_RX frame %d, slot %d\n",frame_rx,slot_rx);
   {
     // Mask of occupied RBs, per symbol and PRB
@@ -987,7 +1142,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
     nfapi_nr_max_num_of_symbol_per_slot_t *slot_conf = NULL;
     if (frame_parms->frame_type == TDD)
       slot_conf = gNB->gNB_config.tdd_table.max_tdd_periodicity_list[slot_rx].max_num_of_symbol_per_slot_list;
-    fill_ul_rb_mask(gNB, frame_rx, slot_rx, rb_mask_ul, slot_conf);
+    fill_ul_rb_mask(gNB, now, rb_mask_ul, slot_conf);
 
     int first_symb = 0, num_symb = 0;
     if (frame_parms->frame_type == TDD)
@@ -1003,47 +1158,16 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
     gNB_I0_measurements(gNB, slot_rx, first_symb, num_symb, rb_mask_ul);
   }
 
-  const int soffset = (slot_rx & 3) * frame_parms->symbols_per_slot * ofdm_symbol_size;
   start_meas(&gNB->phy_proc_rx);
-
-  for (int i = 0; i < gNB->max_nb_pucch; i++) {
-    NR_gNB_PUCCH_t *pucch = &gNB->pucch[i];
-    if (!(pucch && pucch->active && pucch->frame == frame_rx && pucch->slot == slot_rx))
-      continue;
-    c16_t **rxdataF = gNB->common_vars.rxdataF[pucch->beam_nb];
-    pucch_decode_done = 1;
-    nfapi_nr_pucch_pdu_t *pucch_pdu = &pucch->pucch_pdu;
-    UL_INFO->uci_ind.uci_list = UL_INFO->uci_pdu_list;
-    nfapi_nr_uci_t *uci = UL_INFO->uci_ind.uci_list + UL_INFO->uci_ind.num_ucis;
-    UL_INFO->uci_ind.sfn = frame_rx;
-    UL_INFO->uci_ind.slot = slot_rx;
-    switch (pucch_pdu->format_type) {
-      case 0:
-        uci->pdu_type = NFAPI_NR_UCI_FORMAT_0_1_PDU_TYPE;
-        uci->pdu_size = sizeof(nfapi_nr_uci_pucch_pdu_format_0_1_t);
-        nfapi_nr_uci_pucch_pdu_format_0_1_t *uci_pdu_format0 = &uci->pucch_pdu_format_0_1;
-        int offset =
-            pucch_pdu->start_symbol_index * ofdm_symbol_size + (frame_parms->first_carrier_offset + pucch_pdu->prb_start * 12);
-        LOG_D(NR_PHY,
-              "frame %d, slot %d: PUCCH signal energy %d\n",
-              frame_rx,
-              slot_rx,
-              signal_energy_nodc(&rxdataF[0][soffset + offset], 12));
-        nr_decode_pucch0(gNB, rxdataF, frame_rx, slot_rx, uci_pdu_format0, pucch_pdu);
-        break;
-      case 2:
-        uci->pdu_type = NFAPI_NR_UCI_FORMAT_2_3_4_PDU_TYPE;
-        uci->pdu_size = sizeof(nfapi_nr_uci_pucch_pdu_format_2_3_4_t);
-        nfapi_nr_uci_pucch_pdu_format_2_3_4_t *uci_pdu_format2 = &uci->pucch_pdu_format_2_3_4;
-        LOG_D(PHY, "%d.%d Calling nr_decode_pucch2\n", frame_rx, slot_rx);
-        nr_decode_pucch2(gNB, rxdataF, frame_rx, slot_rx, uci_pdu_format2, pucch_pdu);
-        break;
-      default:
-        AssertFatal(1 == 0, "Only PUCCH formats 0 and 2 are currently supported\n");
-    }
-    UL_INFO->uci_ind.num_ucis += 1;
-    pucch->active = false;
-  }
+  /* Handle PUCCH jobs: the iterator will give a pointer to each job which is
+   * handled, and the current PUCCH job will be deleted from the queue/ring
+   * buffer, incurring minimal overhead. The first PUCCH job that does not
+   * match the current slot will terminate the iteration. */
+  UL_INFO->uci_ind.uci_list = UL_INFO->uci_pdu_list;
+  UL_INFO->uci_ind.sfn = frame_rx;
+  UL_INFO->uci_ind.slot = slot_rx;
+  pucch_job_iter_data_t d = {gNB, now, &UL_INFO->uci_ind};
+  int n_pucch = ringbuf_drop_while(&gNB->pucch_queue, handle_pucch_job, &d);
 
   UL_INFO->crc_ind.sfn = frame_rx;
   UL_INFO->crc_ind.slot = slot_rx;
@@ -1051,96 +1175,10 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
   UL_INFO->rx_ind.sfn = frame_rx;
   UL_INFO->rx_ind.slot = slot_rx;
   UL_INFO->rx_ind.pdu_list = UL_INFO->rx_pdu_list;
-  bool ulsch_to_decode[gNB->max_nb_pusch];
-  bzero(ulsch_to_decode, sizeof(ulsch_to_decode));
-  for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
-    NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
-    NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;
-    AssertFatal(ulsch_harq != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
-    if (!(ulsch->active && ulsch->frame == frame_rx && ulsch->slot == slot_rx && !ulsch->handled))
-      continue;
-    LOG_D(PHY, "PUSCH ID %d with RNTI %x detection started in frame %d slot %d\n", ULSCH_id, ulsch->rnti, frame_rx, slot_rx);
-
-#ifdef DEBUG_RXDATA
-    RU_t *ru = gNB->RU_list[0];
-    int slot_offset = frame_parms->get_samples_slot_timestamp(slot_rx, frame_parms, 0);
-    slot_offset -= ru->N_TA_offset;
-    int32_t sample_offset = gNB->common_vars.debugBuff_sample_offset;
-    int16_t buf = (int16_t *)&gNB->common_vars.debugBuff[offset];
-    buf[0] = (int16_t)ulsch->rnti;
-    buf[1] = (int16_t)pdu->rb_size;
-    buf[2] = (int16_t)pdu->rb_start;
-    buf[3] = (int16_t)pdu->nr_of_symbols;
-    buf[4] = (int16_t)pdu->start_symbol_index;
-    buf[5] = (int16_t)pdu->mcs_index;
-    buf[6] = (int16_t)pdu->pusch_data.rv_index;
-    buf[7] = (int16_t)ulsch->harq_pid;
-    memcpy(&gNB->common_vars.debugBuff[gNB->common_vars.debugBuff_sample_offset + 4],
-           &ru->common.rxdata[0][slot_offset],
-           get_samples_per_slot(slot_rx, frame_parms) * sizeof(int32_t));
-    gNB->common_vars.debugBuff_sample_offset += (get_samples_per_slot(slot_rx, frame_parms) + 1000 + 4);
-    if (gNB->common_vars.debugBuff_sample_offset > ((get_samples_per_slot(slot_rx, frame_parms) + 1000 + 2) * 20)) {
-      FILE *f;
-      f = fopen("rxdata_buff.raw", "w");
-      if (f == NULL)
-        exit(1);
-      fwrite((int16_t *)gNB->common_vars.debugBuff, 2, (get_samples_per_slot(slot_rx, frame_parms) + 1000 + 4) * 20 * 2, f);
-      fclose(f);
-      exit(-1);
-    }
-#endif
-
-    pusch_decode_done = 1;
-
-    start_meas(&gNB->rx_pusch_stats);
-    nr_rx_pusch_tp(gNB, ULSCH_id, frame_rx, slot_rx, ulsch->harq_pid, ulsch->beam_nb);
-    NR_gNB_PUSCH *pusch_vars = &gNB->pusch_vars[ULSCH_id];
-    pusch_vars->ulsch_power_tot = 0;
-    pusch_vars->ulsch_noise_power_tot = 0;
-    for (int aarx = 0; aarx < nb_antennas_rx; aarx++) {
-      pusch_vars->ulsch_power_tot += pusch_vars->ulsch_power[aarx];
-      pusch_vars->ulsch_noise_power_tot += pusch_vars->ulsch_noise_power[aarx];
-    }
-    if (dB_fixed_x10(pusch_vars->ulsch_power_tot) < dB_fixed_x10(pusch_vars->ulsch_noise_power_tot) + gNB->pusch_thres) {
-      NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, ulsch->rnti);
-
-      LOG_D(PHY,
-            "PUSCH not detected in %d.%d (%d,%d,%d)\n",
-            frame_rx,
-            slot_rx,
-            dB_fixed_x10(pusch_vars->ulsch_power_tot),
-            dB_fixed_x10(pusch_vars->ulsch_noise_power_tot),
-            gNB->pusch_thres);
-      pusch_vars->ulsch_power_tot = pusch_vars->ulsch_noise_power_tot;
-      pusch_vars->DTX = 1;
-      if (stats)
-        stats->ulsch_stats.DTX++;
-      if (!get_softmodem_params()->phy_test) {
-        /* in case of phy_test mode, we still want to decode to measure execution time.
-           Therefore, we don't yet call nr_fill_indication, it will be called later */
-        nfapi_nr_crc_t *crc = &UL_INFO->crc_ind.crc_list[UL_INFO->crc_ind.number_crcs++];
-        nfapi_nr_rx_data_pdu_t *pdu = &UL_INFO->rx_ind.pdu_list[UL_INFO->rx_ind.number_of_pdus++];
-        nr_fill_indication(gNB, frame_rx, slot_rx, ULSCH_id, ulsch->harq_pid, 1, 1, crc, pdu);
-        pusch_DTX++;
-        gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_DTX");
-        continue;
-      }
-    } else {
-      LOG_D(PHY,
-            "PUSCH detected in %d.%d (%d,%d,%d)\n",
-            frame_rx,
-            slot_rx,
-            dB_fixed_x10(pusch_vars->ulsch_power_tot),
-            dB_fixed_x10(pusch_vars->ulsch_noise_power_tot),
-            gNB->pusch_thres);
-
-      pusch_vars->DTX = 0;
-    }
-    ulsch_to_decode[ULSCH_id] = true;
-    stop_meas(&gNB->rx_pusch_stats);
-    // LOG_M("rxdataF_comp.m","rxF_comp",gNB->pusch_vars[0]->rxdataF_comp[0],6900,1,1);
-    // LOG_M("rxdataF_ext.m","rxF_ext",gNB->pusch_vars[0]->rxdataF_ext[0],6900,1,1);
-  }
+  int num_pusch = 0;
+  int ulsch_idx_to_decode[gNB->max_nb_pusch];
+  struct pusch_job_iter_data_t e = {gNB, now, UL_INFO, ulsch_idx_to_decode, &num_pusch, &pusch_DTX};
+  int n_pusch = ringbuf_drop_while(&gNB->pusch_queue, handle_pusch_job_trigger, &e);
 
   /* Do ULSCH decoding time measurement only when number of PUSCH is limited to 1
    * (valid for unitary physical simulators). ULSCH processing lopp is then executed
@@ -1149,9 +1187,10 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
   if (gNB->max_nb_pusch == 1)
     start_meas(&gNB->ulsch_decoding_stats);
 
-  int const ret_nr_ulsch_procedures = nr_ulsch_procedures(gNB, frame_rx, slot_rx, ulsch_to_decode, UL_INFO);
-  if (ret_nr_ulsch_procedures != 0) {
-    LOG_E(PHY,"Error in nr_ulsch_procedures, returned %d\n",ret_nr_ulsch_procedures);
+  if (num_pusch > 0) {
+    int ret_nr_ulsch_procedures = nr_ulsch_procedures(gNB, frame_rx, slot_rx, ulsch_idx_to_decode, num_pusch, UL_INFO);
+    if (ret_nr_ulsch_procedures != 0)
+      LOG_E(PHY,"Error in nr_ulsch_procedures, returned %d\n",ret_nr_ulsch_procedures);
   }
 
   /* Do ULSCH decoding time measurement only when number of PUSCH is limited to 1
@@ -1362,7 +1401,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
 
   stop_meas(&gNB->phy_proc_rx);
 
-  if (pucch_decode_done || pusch_decode_done) {
+  if (n_pucch > 0 || n_pusch > 0) {
     T(T_GNB_PHY_PUCCH_PUSCH_IQ,
       T_INT(frame_rx),
       T_INT(slot_rx),
