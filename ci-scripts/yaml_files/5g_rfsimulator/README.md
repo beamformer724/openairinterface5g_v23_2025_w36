@@ -40,7 +40,7 @@ $ docker pull mysql:8.0
 $ docker pull oaisoftwarealliance/oai-amf:v2.2.0
 $ docker pull oaisoftwarealliance/oai-smf:v2.2.0
 $ docker pull oaisoftwarealliance/oai-upf:v2.2.0
-$ docker pull oaisoftwarealliance/trf-gen-cn5g:focal
+$ docker pull oaisoftwarealliance/trf-gen-cn5g:latest
 
 $ docker pull oaisoftwarealliance/oai-gnb:develop
 $ docker pull oaisoftwarealliance/oai-nr-ue:develop
