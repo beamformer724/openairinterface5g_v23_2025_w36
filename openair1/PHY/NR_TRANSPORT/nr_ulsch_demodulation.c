@@ -1235,14 +1235,15 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   }
 
   // averaging time domain channel estimates
-  if (gNB->chest_time == 1)
+  AssertFatal(gNB->chest_time == 0, "chest_time code need to be refreshed\n");
+  /*
     nr_chest_time_domain_avg(frame_parms,
                              pusch_vars->ul_ch_estimates,
                              rel15_ul->nr_of_symbols,
                              rel15_ul->start_symbol_index,
                              rel15_ul->ul_dmrs_symb_pos,
                              rel15_ul->rb_size);
-
+  */
   stop_meas(&gNB->ulsch_channel_estimation_stats);
 
   start_meas(&gNB->rx_pusch_init_stats);
