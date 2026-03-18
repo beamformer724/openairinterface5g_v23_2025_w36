@@ -70,12 +70,11 @@ void nr_idft(int32_t *z, uint32_t Msc_PUSCH)
   }
 }
 
-static void nr_ulsch_extract_rbs(c16_t* const rxdataF,
-                                 c16_t* const chF,
+static void nr_ulsch_extract_rbs(c16_t *const rxdataF,
+                                 c16_t *const ul_ch0,
                                  c16_t *rxFext,
                                  c16_t *chFext,
                                  int rxoffset,
-                                 int choffset,
                                  int aarx,
                                  int is_dmrs_symbol,
                                  nfapi_nr_pusch_pdu_t *pusch_pdu,
@@ -86,7 +85,6 @@ static void nr_ulsch_extract_rbs(c16_t* const rxdataF,
   int nb_re_pusch = NR_NB_SC_PER_RB * pusch_pdu->rb_size;
   c16_t *rxF = &rxdataF[rxoffset];
   c16_t *rxF_ext = &rxFext[0];
-  c16_t *ul_ch0 = &chF[choffset];
   c16_t *ul_ch0_ext = &chFext[0];
 
   if (is_dmrs_symbol == 0) {
@@ -868,7 +866,6 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      NR_gNB_PUSCH *pusch_vars,
                      nfapi_nr_pusch_pdu_t *rel15_ul,
                      c16_t **rxF,
-                     c16_t **ul_ch,
                      int16_t **llr,
                      int soffset,
                      int length,
@@ -876,8 +873,13 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      int output_shift,
                      uint32_t nvar,
                      c16_t *rxFext_slot,
-                     c16_t *chFext_slot)
+                     c16_t *chFext_slot,
+                     int nbTx,
+                     int nbRx,
+                     int sz,
+                     c16_t *estimates)
 {
+  c16_t(*ul_ch_estimates)[nbTx][nbRx][sz] = (c16_t(*)[nbTx][nbRx][sz])estimates;
   int nb_layer = rel15_ul->nrOfLayers;
   int nb_rx_ant = frame_parms->nb_antennas_rx;
   int dmrs_symbol_flag = (rel15_ul->ul_dmrs_symb_pos >> symbol) & 0x01;
@@ -898,13 +900,12 @@ static void inner_rx(PHY_VARS_gNB *gNB,
   for (int aarx = 0; aarx < nb_rx_ant; aarx++) {
     for (int aatx = 0; aatx < nb_layer; aatx++) {
       nr_ulsch_extract_rbs(rxF[aarx],
-                           (c16_t *)pusch_vars->ul_ch_estimates[aatx * nb_rx_ant + aarx],
+                           ul_ch_estimates[dmrs_symbol][aatx][aarx],
                            rxFext[aarx],
                            chFext[aatx][aarx],
-                           soffset+(symbol * frame_parms->ofdm_symbol_size),
-                           dmrs_symbol * frame_parms->ofdm_symbol_size,
+                           soffset + (symbol * frame_parms->ofdm_symbol_size),
                            aarx,
-                           dmrs_symbol_flag, 
+                           dmrs_symbol_flag,
                            rel15_ul,
                            frame_parms);
 #if T_TRACER
@@ -1025,6 +1026,10 @@ typedef struct puschSymbolProc_s {
   task_ans_t *ans;
   c16_t *pusch_ch_est_dmrs_interpl_slot_mem;
   c16_t *rxFext_slot_mem;
+  int nbTx;
+  int nbRx;
+  int sz;
+  c16_t *ul_ch_estimates;
 } puschSymbolProc_t;
 
 static void nr_pusch_symbol_processing(void *arg)
@@ -1054,7 +1059,6 @@ static void nr_pusch_symbol_processing(void *arg)
              pusch_vars,
              rel15_ul,
              gNB->common_vars.rxdataF[rdata->beam_nb],
-             (c16_t **)gNB->pusch_vars[ulsch_id].ul_ch_estimates,
              llrss,
              soffset,
              gNB->pusch_vars[ulsch_id].ul_valid_re_per_slot[symbol],
@@ -1062,8 +1066,11 @@ static void nr_pusch_symbol_processing(void *arg)
              gNB->pusch_vars[ulsch_id].log2_maxh,
              rdata->nvar,
              rdata->rxFext_slot_mem,
-             rdata->pusch_ch_est_dmrs_interpl_slot_mem);
-
+             rdata->pusch_ch_est_dmrs_interpl_slot_mem,
+             rdata->nbTx,
+             rdata->nbRx,
+             rdata->sz,
+             rdata->ul_ch_estimates);
     int nb_re_pusch = gNB->pusch_vars[ulsch_id].ul_valid_re_per_slot[symbol];
     // layer de-mapping
     int16_t *llr_ptr = llrs[0];
@@ -1164,6 +1171,8 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   int max_ch = 0;
   uint32_t nvar = 0;
   int end_symbol = rel15_ul->start_symbol_index + rel15_ul->nr_of_symbols;
+  c16_t ul_ch_estimates[rel15_ul->nr_of_symbols][nb_layer][nb_rx_ant][rel15_ul->rb_size * NR_NB_SC_PER_RB];
+
   for (uint8_t symbol = rel15_ul->start_symbol_index; symbol < end_symbol; symbol++) {
     uint8_t dmrs_symbol_flag = (rel15_ul->ul_dmrs_symb_pos >> symbol) & 0x01;
     LOG_D(PHY, "symbol %d, dmrs_symbol_flag :%d\n", symbol, dmrs_symbol_flag);
@@ -1183,7 +1192,9 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
                                     &max_ch,
                                     &nvar_tmp,
                                     pusch_dmrs_slot_mem,
-                                    pusch_ch_est_dmrs_pos_slot_mem);
+                                    pusch_ch_est_dmrs_pos_slot_mem,
+                                    rel15_ul->rb_size * NR_NB_SC_PER_RB,
+                                    ul_ch_estimates[symbol][nl]);
         nvar += nvar_tmp;
       }
     }
@@ -1235,15 +1246,17 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   }
 
   // averaging time domain channel estimates
-  AssertFatal(gNB->chest_time == 0, "chest_time code need to be refreshed\n");
-  /*
+  if (gNB->chest_time == 1)
     nr_chest_time_domain_avg(frame_parms,
-                             pusch_vars->ul_ch_estimates,
+                             nb_layer,
+                             nb_rx_ant,
+                             rel15_ul->rb_size * NR_NB_SC_PER_RB,
+                             ul_ch_estimates,
                              rel15_ul->nr_of_symbols,
                              rel15_ul->start_symbol_index,
                              rel15_ul->ul_dmrs_symb_pos,
                              rel15_ul->rb_size);
-  */
+
   stop_meas(&gNB->ulsch_channel_estimation_stats);
 
   start_meas(&gNB->rx_pusch_init_stats);
@@ -1316,13 +1329,12 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) 
     for (int nl = 0; nl < rel15_ul->nrOfLayers; nl++)
       nr_ulsch_extract_rbs(gNB->common_vars.rxdataF[beam_nb][aarx],
-                           (c16_t *)pusch_vars->ul_ch_estimates[nl * frame_parms->nb_antennas_rx + aarx],
+                           ul_ch_estimates[dmrs_symbol][nl][aarx],
                            temp_rxFext[aarx],
-                           (c16_t*)&ul_ch_estimates_ext[nl * frame_parms->nb_antennas_rx + aarx][meas_symbol * nb_re_pusch],
+                           (c16_t *)&ul_ch_estimates_ext[nl * frame_parms->nb_antennas_rx + aarx][meas_symbol * nb_re_pusch],
                            soffset + meas_symbol * frame_parms->ofdm_symbol_size,
-                           dmrs_symbol * frame_parms->ofdm_symbol_size,
                            aarx,
-                           (rel15_ul->ul_dmrs_symb_pos >> meas_symbol) & 0x01, 
+                           (rel15_ul->ul_dmrs_symb_pos >> meas_symbol) & 0x01,
                            rel15_ul,
                            frame_parms);
 
@@ -1372,10 +1384,11 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   puschSymbolProc_t arr[loop_iter];
   task_ans_t ans;
   init_task_ans(&ans, loop_iter);
-
-  int sz_arr = 0;
-  for(uint8_t task_index = 0; task_index < loop_iter; task_index++) {
-    int symbol = task_index * numSymbols + rel15_ul->start_symbol_index;
+  
+  puschSymbolProc_t *rdata = arr;
+  puschSymbolProc_t *last=rdata+loop_iter-1;
+  int symbol=rel15_ul->start_symbol_index;
+  for(puschSymbolProc_t *rdata = arr; rdata <= last; rdata++, symbol+=numSymbols ) {
     int res_per_task = 0;
     for (int s = 0; s < numSymbols && s + symbol < end_symbol; s++) {
       pusch_vars->ul_valid_re_per_slot[symbol+s] = get_nb_re_pusch(frame_parms,rel15_ul,symbol+s);
@@ -1386,32 +1399,33 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
     }
     total_res += res_per_task;
     if (res_per_task > 0) {
-      puschSymbolProc_t *rdata = &arr[sz_arr];
-      rdata->ans = &ans;
-      ++sz_arr;
-
-      rdata->gNB = gNB;
-      rdata->frame_parms = frame_parms;
-      rdata->rel15_ul = rel15_ul;
-      rdata->slot = slot;
-      rdata->startSymbol = symbol;
-      // Last task processes remainder symbols
-      rdata->numSymbols = task_index == loop_iter - 1 ? rel15_ul->nr_of_symbols - (loop_iter - 1) * numSymbols : numSymbols;
-      rdata->ulsch_id = ulsch_id;
-      rdata->llr = pusch_vars->llr;
-      rdata->scramblingSequence = scramblingSequence;
-      rdata->nvar = nvar;
-      rdata->beam_nb = beam_nb;
-      rdata->rxFext_slot_mem = rxFext_slot_mem;
-      rdata->pusch_ch_est_dmrs_interpl_slot_mem = pusch_ch_est_dmrs_interpl_slot_mem;
-
+      *rdata=(puschSymbolProc_t) {
+        .gNB = gNB,
+        .frame_parms = frame_parms,
+        .rel15_ul = rel15_ul,
+        .ulsch_id = ulsch_id,
+        .slot = slot,
+        .startSymbol = symbol,
+        // Last task processes remainder symbols
+        .numSymbols = rdata == last ? rel15_ul->nr_of_symbols % numSymbols : numSymbols,
+        .llr = pusch_vars->llr,
+        .scramblingSequence = scramblingSequence,
+        .nvar = nvar,
+        .beam_nb = beam_nb,
+        .ans=&ans,
+        .pusch_ch_est_dmrs_interpl_slot_mem = pusch_ch_est_dmrs_interpl_slot_mem,
+        .rxFext_slot_mem = rxFext_slot_mem,
+        .nbTx = nb_layer,
+        .nbRx = nb_rx_ant,
+        .sz = rel15_ul->rb_size * NR_NB_SC_PER_RB,
+        .ul_ch_estimates=(void*)ul_ch_estimates
+      };
       if (rel15_ul->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS) {
         nr_pusch_symbol_processing(rdata);
       } else {
         task_t t = {.func = &nr_pusch_symbol_processing, .args = rdata};
         pushTpool(&gNB->threadPool, t);
       }
-
       LOG_D(PHY, "%d.%d Added symbol %d to process, in pipe\n", frame, slot, symbol);
     } else {
       completed_task_ans(&ans);
