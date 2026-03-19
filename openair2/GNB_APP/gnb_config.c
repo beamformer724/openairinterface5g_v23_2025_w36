@@ -1992,6 +1992,8 @@ static void fill_measurement_configuration(uint8_t gnb_idx, gNB_RRC_INST *rrc)
   }
 }
 
+extern void openair_rrc_gNB_configuration(gNB_RRC_INST *rrc, nr_rrc_config_t *configuration);
+
 /**
  * @brief Allocates and initializes RRC instances
  *        Currently assuming 1 instance
