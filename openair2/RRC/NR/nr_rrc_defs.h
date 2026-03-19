@@ -53,10 +53,14 @@
 #include "NR_UL-CCCH-Message.h"
 #include "NR_UE-MRDC-Capability.h"
 #include "NR_UE-NR-Capability.h"
-#include "intertask_interface.h"
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_configuration.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_configuration.h"
+#include "s1ap_messages_types.h"
+#include "e1ap_messages_types.h"
+#include "x2ap_messages_types.h"
+#include "ngap_messages_types.h"
+#include "common_lib.h"
 
 typedef enum {
   NR_RRC_OK=0,
@@ -493,6 +497,7 @@ const ue_serving_cell_t *ue_get_pcell_entry(const gNB_RRC_UE_t *ue);
 #define LOG_UE_EVENT(ue_context, fmt, ...)    LOG_A(NR_RRC, "[--] " UE_LOG_FMT " " fmt, UE_LOG_ARGS(ue_context) __VA_OPT__(,) __VA_ARGS__)
 #define LOG_UE_UL_EVENT(ue_context, fmt, ...) LOG_A(NR_RRC, "[UL] " UE_LOG_FMT " " fmt, UE_LOG_ARGS(ue_context) __VA_OPT__(,) __VA_ARGS__)
 
-#include "nr_rrc_proto.h" //should be put here otherwise compilation error
+// Next line was written as mandatory, however by including intertask_interface.h inside telnetsrv_ci, we resolve compilation error
+// #include "nr_rrc_proto.h" //should be put here otherwise compilation error
 
 #endif
