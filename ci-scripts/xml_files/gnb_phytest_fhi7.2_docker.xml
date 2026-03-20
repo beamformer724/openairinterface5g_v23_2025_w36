@@ -26,13 +26,6 @@
   <htmlTabIcon>tasks</htmlTabIcon>
 
   <testCase>
-    <class>Custom_Script</class>
-    <desc>Setup sriov and network interfaces for dummy (no RU)</desc>
-    <node>bulbul</node>
-    <script>yaml_files/phytest_fhi72/setup_sriov_dummy.sh</script>
-  </testCase>
-
-  <testCase>
     <class>Pull_Local_Registry</class>
     <desc>Pull Images from Local Registry</desc>
     <node>bulbul</node>
@@ -63,6 +56,7 @@
     <class>AnalyzeRTStats_Object</class>
     <desc>Analyze Real-Time Stats</desc>
     <stats_cfg>datalog_rt_stats.100.4x4.fhi72.yaml</stats_cfg>
+    <service>oai-gnb</service>
     <node>bulbul</node>
   </testCase>
 
