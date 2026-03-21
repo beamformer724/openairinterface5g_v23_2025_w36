@@ -3678,7 +3678,13 @@ static nr_dci_format_t nr_extract_dci_00_10(NR_UE_MAC_INST_t *mac,
       extract_10_ra_rnti(dci_pdu_rel15, dci_pdu, pos, n_RB);
       break;
     case TYPE_P_RNTI_ :
-      AssertFatal(false, "DCI for P-RNTI not handled yet\n");
+      /* TODO (paging UE side):
+       * - handle DCI 1_0 with CRC scrambled by P-RNTI (Type2 paging CSS, TS 38.213 §10.1)
+       * - decode the corresponding PCCH PDSCH transport block and deliver it to RRC via
+       *   send_pcch_rrc() in main_ue_nr.c, which raises NR_RRC_MAC_PCCH_DATA_IND handled
+       *   in rrc_UE.c (nr_rrc_ue_decode_pcch).
+       * For now, P-RNTI DCIs are not supported. */
+      AssertFatal(false, "DCI for P-RNTI (paging) not handled yet\n");
       break;
     case TYPE_SI_RNTI_ :
       format = NR_DL_DCI_FORMAT_1_0;

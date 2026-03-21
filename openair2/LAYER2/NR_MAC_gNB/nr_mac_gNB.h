@@ -326,6 +326,10 @@ typedef struct {
   /// Max prach length in slots
   int prach_len;
   nr_prach_info_t prach_info;
+  /// PCCH PDU - set when MAC receives RLC SDU at PF/PO
+  byte_array_t pcch_pdu;
+  /// UE_ID = 5G-S-TMSI mod 1024 for PF/PO
+  uint16_t pcch_ue_id;
 } NR_COMMON_channels_t;
 
 // SP ZP CSI-RS Resource Set Activation/Deactivation MAC CE

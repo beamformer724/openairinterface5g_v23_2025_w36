@@ -35,7 +35,7 @@
 #include "NR_RadioBearerConfig.h"
 #include "NR_CellGroupConfig.h"
 #include "nr_rlc_ue_manager.h"
-
+#include "common/utils/ds/byte_array.h"
 
 struct NR_RLC_Config;
 struct NR_LogicalChannelConfig;
@@ -105,6 +105,9 @@ int nr_rlc_tx_list_occupancy(int ue_id, logical_chan_id_t lcid);
 void nr_rlc_activate_avg_time_to_tx(const int ue_id, const logical_chan_id_t channel_id, const bool is_on);
 
 void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, unsigned char *buf, int size);
+
+void nr_rlc_pcch_recv_sdu(module_id_t module_id, const byte_array_t *sdu, uint16_t ue_id);
+tbs_size_t nr_mac_rlc_pcch_data_req(module_id_t module_id, tb_size_t tb_size, char *buffer, uint16_t *ue_id_out);
 
 bool nr_rlc_activate_srb0(int ue_id,
                           void *data,
