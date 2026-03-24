@@ -251,6 +251,10 @@ function main() {
                     HWs+=" OAI_AERIAL"
                     CMAKE_CMD="$CMAKE_CMD -DOAI_AERIAL=ON"
                     ;;
+		"ZMQ")
+		    TARGET_LIST="$TARGET_LIST zmq_radio"
+		    CMAKE_CMD="$CMAKE_CMD -DOAI_ZMQ_RADIO=ON"
+		    ;;
                 "None")
                     ;;
                 *)
