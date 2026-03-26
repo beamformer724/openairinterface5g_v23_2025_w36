@@ -1,4 +1,4 @@
-add_library(polar STATIC
+add_library(polar MODULE
   nr_polar_init.c
   nr_bitwise_operations.c
   nr_crc_byte.c
@@ -12,4 +12,17 @@ add_library(polar STATIC
   nr_polar_procedures.c
   nr_polar_sequence_pattern.c
 )
-target_link_libraries(polar PRIVATE utils)
+
+target_link_libraries(polar PRIVATE utils crc_byte)
+set_target_properties(polar PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+add_dependencies(polartest polar)
+add_dependencies(nr-softmodem polar)
+add_dependencies(nr-uesoftmodem polar)
+add_dependencies(nr_ulsim polar)
+add_dependencies(nr_ulschsim polar)
+add_dependencies(nr_dlsim polar)
+add_dependencies(nr_dlschsim polar)
+
+add_library(polar_load OBJECT polar_interface_load.c)
+target_link_libraries(polar_load PRIVATE log_headers)
