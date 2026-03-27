@@ -48,7 +48,7 @@ pipeline {
           git config user.email "jenkins@openairinterface.org"
           git config user.name "OAI Jenkins"
           git remote remove source || true
-          git remote remove local || true
+          git remote remove internal-repo || true
         """
       }
     }
@@ -75,6 +75,7 @@ pipeline {
         sh """
           # Ensure we are on target branch from SCM checkout
           git checkout ${params.eNB_TargetBranch}
+          git reset --hard origin/${params.eNB_TargetBranch}
           # Create new branch
           git checkout -B ${env.NEW_BRANCH}
         """
@@ -84,7 +85,7 @@ pipeline {
       steps {
         sh """
           # Try merge
-          if ! git merge --no-ff ${params.eNB_CommitID} \
+          if ! git merge --ff ${params.eNB_CommitID} \
             -m "Merge ${params.eNB_Branch}@${params.eNB_CommitID} into ${params.eNB_TargetBranch}"; then
             echo "Merge conflicts detected. Aborting."
             git merge --abort || true
@@ -93,17 +94,17 @@ pipeline {
         """
       }
     }
-    stage('Push to local repo (asterix)') {
+    stage('Push to internal git repository (asterix)') {
       steps {
         sh """
-          git remote add local git@asterix:/home/git/openairinterface5g.git || true
+          git remote add internal-repo git@asterix:/home/git/openairinterface5g.git || true
           # Check if branch already exists on remote
-          if git ls-remote --heads local ${env.NEW_BRANCH} | grep -q ${env.NEW_BRANCH}; then
-            echo "Branch ${env.NEW_BRANCH} already exists on local repo. Skipping push."
+          if git ls-remote --heads internal-repo ${env.NEW_BRANCH} | grep -q ${env.NEW_BRANCH}; then
+            echo "Branch ${env.NEW_BRANCH} already exists on internal repo. Skipping push."
             exit 0
           fi
-          echo "Branch ${env.NEW_BRANCH} doesn't exist on local repo. Push."
-          git push local ${env.NEW_BRANCH}
+          echo "Branch ${env.NEW_BRANCH} doesn't exist on internal repo. Push."
+          git push internal-repo ${env.NEW_BRANCH}
         """
       }
     }
