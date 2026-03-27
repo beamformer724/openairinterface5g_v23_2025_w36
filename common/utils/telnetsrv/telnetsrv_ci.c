@@ -24,6 +24,7 @@
 #include "openair2/LAYER2/NR_MAC_gNB/mac_config.h"
 #include "openair2/RRC/NR/rrc_gNB_mobility.h"
 #include "openair3/NGAP/ngap_gNB_ue_context.h"
+#include "intertask_interface.h"
 
 #define TELNETSERVERCODE
 #include "telnetsrv.h"

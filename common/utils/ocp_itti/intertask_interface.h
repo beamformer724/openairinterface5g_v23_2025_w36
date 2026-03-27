@@ -302,6 +302,7 @@ typedef struct {
   TASK_DEF(TASK_CUCP_E1, 200)         \
   TASK_DEF(TASK_CUUP_E1, 200)         \
   TASK_DEF(TASK_NAS_NRUE, 200)        \
+  TASK_DEF(TASK_TELNET, 200)        \
   TASK_DEF(TASK_MAX, 200)
 
 #define TASK_DEF(TaskID, qUEUEsIZE) {qUEUEsIZE, #TaskID},
