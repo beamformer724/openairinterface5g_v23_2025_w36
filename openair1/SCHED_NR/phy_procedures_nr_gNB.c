@@ -1264,6 +1264,9 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
       case 1 << NFAPI_NR_SRS_ANTENNASWITCH:
         srs_indication->srs_usage = NFAPI_NR_SRS_ANTENNASWITCH;
         break;
+      case 1 << NFAPI_NR_SRS_POSITIONING:
+        srs_indication->srs_usage = NFAPI_NR_SRS_POSITIONING;
+        break;
       default:
         LOG_E(NR_PHY, "Invalid srs_pdu->srs_parameters_v4.usage %i\n", srs_pdu->srs_parameters_v4.usage);
     }
@@ -1377,6 +1380,17 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
       case NFAPI_NR_SRS_NONCODEBOOK:
       case NFAPI_NR_SRS_ANTENNASWITCH:
         LOG_W(NR_PHY, "PHY procedures for this SRS usage are not implemented yet!\n");
+        break;
+
+      case NFAPI_NR_SRS_POSITIONING:
+        nfapi_nr_srs_toa_vendor_ext_indication_t *srs_toa_vendor_ext_ind = &UL_INFO->srs_toa_vendor_ext_ind;
+        srs_toa_vendor_ext_ind->sfn = frame_rx;
+        srs_toa_vendor_ext_ind->slot = slot_rx;
+        srs_toa_vendor_ext_ind->rnti = srs_pdu->rnti;
+        srs_toa_vendor_ext_ind->num_ta = nb_antennas_rx;
+        for (int ta_idx = 0; ta_idx < nb_antennas_rx; ta_idx++) {
+          srs_toa_vendor_ext_ind->ta_offset_nsec[ta_idx] = timing_advance_offset_nsec[ta_idx];
+        }
         break;
 
       default:
