@@ -12,8 +12,12 @@
 #include "openair2/E1AP/e1ap.h"
 #include "openair3/ocp-gtpu/gtp_itf.h"
 #include "openair2/E1AP/lib/e1ap_interface_management.h"
+#include "openair2/E1AP/lib/e1ap_bearer_context_management.h"
 
 configmodule_interface_t *uniqCfg;
+
+/** QFI for NG-U GTP PDU Session Container */
+#define TEST_QOS_FLOW_ID 1
 
 #define DL 0
 #define UL 1
@@ -96,8 +100,10 @@ static e1ap_bearer_setup_req_t get_breq(uint32_t ue_id, long pdu_id, long drb_id
     /* integrityProtectionKey not needed */
     .numPDUSessions = 1,
   };
+  bearer_req.pduSession = calloc_or_fail(1, sizeof(*bearer_req.pduSession));
   pdu_session_to_setup_t *pdu = &bearer_req.pduSession[0];
   pdu->sessionId = pdu_id;
+  pdu->sessionType = E1AP_PDU_Session_Type_ipv4;
   pdu->nssai = *nssai;
   pdu->securityIndication.integrityProtectionIndication = SECURITY_NOT_NEEDED;
   pdu->securityIndication.confidentialityProtectionIndication = SECURITY_NOT_NEEDED;
@@ -106,6 +112,17 @@ static e1ap_bearer_setup_req_t get_breq(uint32_t ue_id, long pdu_id, long drb_id
   DRB_nGRAN_to_setup_t *drb = &pdu->DRBnGRanList[0];
   drb->id = drb_id;
   drb->numQosFlow2Setup = 1;
+  drb->qosFlows[0] = (qos_flow_to_setup_t){
+      .qfi = TEST_QOS_FLOW_ID,
+      .qos_params.alloc_reten_priority.priority_level = E1AP_PriorityLevel_highest,
+      .qos_params.alloc_reten_priority.preemption_capability = E1AP_Pre_emptionCapability_shall_not_trigger_pre_emption,
+      .qos_params.alloc_reten_priority.preemption_vulnerability = E1AP_Pre_emptionVulnerability_not_pre_emptable,
+      .qos_params.qos_characteristics.qos_type = NON_DYNAMIC,
+      .qos_params.qos_characteristics.non_dynamic.fiveqi = 9,
+  };
+  /* Explicitly set SDAP headers to be absent (false = absent, true = present) */
+  drb->sdap_config.sDAP_Header_UL = false;
+  drb->sdap_config.sDAP_Header_DL = false;
   drb->numCellGroups = 1;
 
   return bearer_req;
@@ -170,6 +187,34 @@ static bool recv_ng(protocol_ctxt_t *ctxt,
   return true;
 }
 
+/** NG-U G-PDU without QFI in GTP (CU-UP uses gtpv1uSendDirect when UL SDAP header absent): forward to recv_ng. */
+static bool recv_ng_via_gtpu_non_sdap(protocol_ctxt_t *ctxt,
+                                      const srb_flag_t srb_flag,
+                                      const rb_id_t rb_id,
+                                      const mui_t mui,
+                                      const confirm_t confirm,
+                                      const sdu_size_t size,
+                                      unsigned char *const buf,
+                                      const pdcp_transmission_mode_t mode,
+                                      const uint32_t *sourceL2Id,
+                                      const uint32_t *destinationL2Id)
+{
+  (void)rb_id;
+  return recv_ng(ctxt,
+                 ctxt->rntiMaybeUEid,
+                 srb_flag,
+                 mui,
+                 confirm,
+                 size,
+                 buf,
+                 mode,
+                 sourceL2Id,
+                 destinationL2Id,
+                 TEST_QOS_FLOW_ID,
+                 false,
+                 1);
+}
+
 /* @brief Set up the NG-U (north-bound) GTP tunnel, and inform CU-UP via E1 */
 static up_params_t setup_cuup_ue_ng(sctp_assoc_t assoc_id, const e1ap_nssai_t *nssai, uint32_t ue_id, instance_t gtp_inst, const char *ip)
 {
@@ -178,9 +223,9 @@ static up_params_t setup_cuup_ue_ng(sctp_assoc_t assoc_id, const e1ap_nssai_t *n
   in_addr_t addr_lo;
   inet_pton(AF_INET, ip, &addr_lo);
 
-  /* create the local tunnel (i.e., as if we were UPF) */
+  /* create the local tunnel (i.e., as if we were UPF) with N3-U bearer mappings */
   transport_layer_addr_t null_addr = {.length = 32};
-  teid_t teid_lo = newGtpuCreateTunnel(gtp_inst, ue_id, pdu_id, pdu_id, -1, -1, null_addr, NULL, recv_ng);
+  teid_t teid_lo = newGtpuCreateTunnel(gtp_inst, ue_id, pdu_id, pdu_id, -1, null_addr, recv_ng_via_gtpu_non_sdap, recv_ng);
   UP_TL_information_t tnl = {.teId = teid_lo};
   memcpy(&tnl.tlAddress, &addr_lo, 4);
 
@@ -209,6 +254,7 @@ static up_params_t setup_cuup_ue_ng(sctp_assoc_t assoc_id, const e1ap_nssai_t *n
   DevAssert(drb->id == drb_id);
   DevAssert(drb->numUpParam == 1);
   up_params_t f1_up = drb->UpParamList[0];
+  free_e1ap_context_setup_response(bresp);
   itti_free(TASK_GNB_APP, itti_bresp);
 
   /* print diagnostics */
@@ -232,6 +278,7 @@ static e1ap_bearer_mod_req_t get_bmod(uint32_t ue_id, long pdu_id, up_params_t u
     .gNB_cu_up_ue_id = ue_id,
     .numPDUSessionsMod = 1,
   };
+  bearer_mod.pduSessionMod = calloc_or_fail(1, sizeof(*bearer_mod.pduSessionMod));
   pdu_session_to_mod_t *pdum = &bearer_mod.pduSessionMod[0];
   pdum->sessionId = pdu_id;
   pdum->numDRB2Modify = 1;
@@ -278,7 +325,7 @@ static void setup_cuup_ue_f1(sctp_assoc_t assoc_id, uint32_t ue_id, instance_t g
   /* create tunnel (i.e., as if we were DU) */
   transport_layer_addr_t addr = {.length = 32};
   memcpy(addr.buffer, &rm.tl_info.tlAddress, 4);
-  teid_t teid_lo = newGtpuCreateTunnel(gtp_inst, ue_id, drb_id, drb_id, rm.tl_info.teId, -1, addr, recv_f1, NULL);
+  teid_t teid_lo = newGtpuCreateTunnel(gtp_inst, ue_id, drb_id, drb_id, rm.tl_info.teId, addr, recv_f1, NULL);
 
   up_params_t lo = {.tl_info.teId = teid_lo, .cell_group_id = rm.cell_group_id};
   inet_pton(AF_INET, ip, &lo.tl_info.tlAddress);
@@ -296,6 +343,8 @@ static void setup_cuup_ue_f1(sctp_assoc_t assoc_id, uint32_t ue_id, instance_t g
   MessagesIds id = ITTI_MSG_ID(itti_bmodr);
   AssertFatal(id == E1AP_BEARER_CONTEXT_MODIFICATION_RESP, "expected E1AP bearer context modification response, received %s instead\n", itti_get_message_name(id));
   //DevAssert(assoc_id == itti_bmodr->ittiMsgHeader.originInstance);
+  e1ap_bearer_modif_resp_t *bmodr = &E1AP_BEARER_CONTEXT_MODIFICATION_RESP(itti_bmodr);
+  free_e1ap_context_mod_response(bmodr);
   itti_free(TASK_GNB_APP, itti_bmodr);
 
   /* print diagnostics */
@@ -412,7 +461,7 @@ static void *sender_thread(void *v)
   const float pps_1ms = (float) d->throughput / 8.0 / d->data_len / 1000;
   float pps_1ms_nextwin = pps_1ms;
   int bearer = d->is_ul ? 4 : 1;
-
+  const int dl_qfi = TEST_QOS_FLOW_ID;
 
   //printf("sending %ld Mbps for %ld s => data %ld, %.3f pps\n", (float) d->throughput / 1000000.0, d->duration, to_send, pps_1ms);
 
@@ -428,7 +477,11 @@ static void *sender_thread(void *v)
       if (d->is_ul)
         write_pdcp_header(packet_count, PDCP_SN_LEN_12, buf);
       *payload = packet_count++;
-      gtpv1uSendDirect(d->inst, d->ue_id, bearer, (uint8_t *)buf, packet_len, false, false);
+      if (d->is_ul) { // UL direction: F1-U tunnel
+        gtpv1uSendDirect(d->inst, d->ue_id, bearer, (uint8_t *)buf, packet_len, false, false);
+      } else { // DL direction: NG-U tunnel with SDAP enabled
+        gtpv1uSendDirectWithQFI(d->inst, d->ue_id, bearer, dl_qfi, (uint8_t *)buf, packet_len);
+      }
       d->total_data += d->data_len;
     }
 
