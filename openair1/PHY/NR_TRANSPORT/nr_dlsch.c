@@ -596,17 +596,8 @@ static int do_one_dlsch(unsigned char *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSC
   //        pmi = prgs_list[rbidx/prg_size].pm_idx, rbidx =0,...,rbSize-1
   // The Precoding matrix:
   // The Codebook Type I
-  const nfapi_nr_tx_precoding_and_beamforming_t *pb = &rel15->precodingAndBeamforming;
-  // beam number in multi-beam scenario (concurrent beams)
-  int bitmap = SL_to_bitmap(rel15->StartSymbolIndex, rel15->NrOfSymbols);
-  int beam_nb = beam_index_allocation(gNB->enable_analog_das,
-                                      pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                                      &gNB->common_vars,
-                                      slot,
-                                      frame_parms->symbols_per_slot,
-                                      bitmap);
-
-  c16_t **txdataF = gNB->common_vars.txdataF[beam_nb];
+  uint16_t symb_bitmap = SL_to_bitmap(rel15->StartSymbolIndex, rel15->NrOfSymbols);
+  c16_t **txdataF = gNB->common_vars.txdataF;
   stop_meas(&gNB->dlsch_layer_mapping_stats);
   // Loop Over OFDM symbols:
   for (int l_symbol = rel15->StartSymbolIndex; l_symbol < rel15->StartSymbolIndex + rel15->NrOfSymbols; l_symbol++) {
@@ -678,9 +669,20 @@ static int do_one_dlsch(unsigned char *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSC
     stop_meas(&gNB->dlsch_resource_mapping_stats);
 
     start_meas(&gNB->dlsch_precoding_stats);
-    for (int ant = 0; ant < frame_parms->nb_antennas_tx; ant++) {
+    const int num_log_ports = rel15->param_v4.spatialStreamsCw[0].numSpatialStreamIndices;
+    for (int ant = 0; ant < num_log_ports; ant++) {
+      const int ant_to_map = rel15->param_v4.spatialStreamsCw[0].spatialStreamIndices[ant];
+      const nfapi_nr_tx_precoding_and_beamforming_t *pb = &rel15->precodingAndBeamforming;
+
+      beam_index_allocation(pb->prgs_list[0].dig_bf_interface_list[ant].beam_idx,
+                            ant_to_map,
+                            1,
+                            frame_parms->symbols_per_slot,
+                            slot,
+                            symb_bitmap,
+                            gNB->common_vars.beam_id);
       const size_t txdataF_offset_per_symbol = l_symbol * symbol_sz;
-      do_txdataF(txdataF, symbol_sz, txdataF_precoding, gNB, rel15, ant, start_sc, txdataF_offset_per_symbol);
+      do_txdataF(txdataF, symbol_sz, txdataF_precoding, gNB, rel15, ant_to_map, start_sc, txdataF_offset_per_symbol);
     }
     stop_meas(&gNB->dlsch_precoding_stats);
   }
