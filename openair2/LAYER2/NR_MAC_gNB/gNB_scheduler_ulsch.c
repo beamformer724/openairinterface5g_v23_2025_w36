@@ -1939,7 +1939,7 @@ static int pf_ul(gNB_MAC_INST *nrmac,
   NR_ServingCellConfigCommon_t *scc = nrmac->common_channels[CC_id].ServingCellConfigCommon;
   int slots_per_frame = nrmac->frame_structure.numb_slots_frame;
   DevAssert(tda_info->valid_tda);
-  const int k2 = tda_info->k2 + get_NTN_Koffset(scc);
+  int k2 = tda_info->k2 + get_NTN_Koffset(scc);
   const int sched_frame = (frame + (slot + k2) / slots_per_frame) % MAX_FRAME_NUMBER;
   const int sched_slot = (slot + k2) % slots_per_frame;
   DevAssert(is_ul_slot(sched_slot, &nrmac->frame_structure));
@@ -2017,6 +2017,9 @@ static int pf_ul(gNB_MAC_INST *nrmac,
       }
       else
         LOG_D(NR_MAC,"%4d.%2d UL Retransmission UE RNTI %04x to be allocated, max_num_ue %d\n", frame, slot, UE->rnti,max_num_ue);
+
+      tda_info = seq_arr_at(&nrmac->ul_tda, tda);
+      k2 = tda_info->k2 + get_NTN_Koffset(scc);
 
       /* reduce max_num_ue once we are sure UE can be allocated, i.e., has CCE */
       remainUEs[beam.idx]--;
