@@ -78,23 +78,6 @@ prach_item_t *nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_n
   prach->frame = SFN;
   prach->slot = Slot;
   prach->num_slots = fmt < 4 ? get_long_prach_dur(fmt, fp->numerology_index) : 1;
-  if (gNB->common_vars.beam_id) {
-    int n_symb = get_nr_prach_duration(prach_pdu->prach_format);
-    AssertFatal(prach_pdu->beamforming.dig_bf_interface < NFAPI_MAX_NUM_BG_IF,
-                "impossible beams size %d\n",
-                prach_pdu->beamforming.dig_bf_interface);
-    for (int i = 0; i < prach_pdu->beamforming.dig_bf_interface; i++) {
-      int fapi_beam_idx = prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list[i].beam_idx;
-      int start_symb = prach_pdu->prach_start_symbol + i * n_symb;
-      int bitmap = SL_to_bitmap(start_symb, n_symb);
-      prach->beams[i] = beam_index_allocation(gNB->enable_analog_das,
-                                              fapi_beam_idx,
-                                              &gNB->common_vars,
-                                              Slot,
-                                              gNB->frame_parms.symbols_per_slot,
-                                              bitmap);
-    }
-  }
   prach->pdu = *prach_pdu;
   nfapi_nr_prach_config_t *cfg = &gNB->gNB_config.prach_config;
   nfapi_nr_num_prach_fd_occasions_t *occ = &cfg->num_prach_fd_occasions_list[prach_pdu->num_ra];
@@ -112,7 +95,7 @@ prach_item_t *nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_n
 }
 
 static void rx_nr_prach_ru_internal(prach_item_t *p,
-                                    int beam_id,
+                                    unsigned int ant_port_idx,
                                     int prachStartSymbol,
                                     int prachOccasion,
                                     int32_t **rxdata,
@@ -346,7 +329,7 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
   for (int aa = 0; aa < p->nb_rx; aa++) {
     // Fixme: slot or slot makes no sense ???
     int slot2 = p->prach_sequence_length ? p->slot : p->slot;
-    int idx = aa + beam_id * p->nb_rx;
+    int idx = aa + ant_port_idx;
     c16_t *prach = (c16_t *)&rxdata[idx][get_samples_slot_timestamp(fp, slot2) + sample_offset_slot - N_TA_offset];
 
     // do DFT
@@ -376,11 +359,11 @@ void rx_nr_prach_ru(prach_item_t *p, int32_t **rxdata, NR_DL_FRAME_PARMS *fp, in
   LOG_D(NR_PHY_RACH, "%d.%d try to decode %d occasions \n", p->frame, p->slot, p->pdu.num_prach_ocas);
   for (int prach_oc = 0; prach_oc < p->pdu.num_prach_ocas; prach_oc++) {
     int prachStartSymbol = p->pdu.prach_start_symbol + prach_oc * N_dur;
-    int beam_id = p->beams[prach_oc];
+    unsigned int ant_port_idx = p->ant_port_idx[prach_oc];
     // comment FK: the standard 38.211 section 5.3.2 has one extra term +14*N_RA_slot. This is because there prachStartSymbol is
     // given wrt to start of the 15kHz slot or 60kHz slot. Here we work slot based, so this function is anyway only called in slots
     // where there is PRACH. Its up to the MAC to schedule another PRACH PDU in the case there are there N_RA_slot \in {0,1}.
-    rx_nr_prach_ru_internal(p, beam_id, prachStartSymbol, prach_oc, rxdata, fp, N_TA_offset);
+    rx_nr_prach_ru_internal(p, ant_port_idx, prachStartSymbol, prach_oc, rxdata, fp, N_TA_offset);
   }
 }
 
@@ -539,6 +522,8 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
         LOG_M("prach_rxF1.m", "prach_rxF1", in->prach_buf[1][occasion], 6144, 1, 1);
       }
       c16_t prachF[dft_sz] __attribute__((aligned(32)));
+
+      // TODO: once DBF is implemented we have to process only one logical antenna port here
       for (int aa = 0; aa < nb_rx; aa++) {
         // Do componentwise product with Xu* on each antenna
         for (int offset = 0; offset < N_ZC; offset++) {

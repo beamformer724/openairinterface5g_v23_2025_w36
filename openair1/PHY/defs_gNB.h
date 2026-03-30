@@ -140,8 +140,6 @@ typedef struct {
 typedef struct {
   uint32_t frame;
   uint32_t slot;
-  // identifier for concurrent beams
-  int beam_nb;
   uint32_t unav_res;
   /// Pointers to 16 HARQ processes for the ULSCH
   NR_UL_gNB_HARQ_t *harq_process;
@@ -162,8 +160,6 @@ typedef struct {
 
 typedef struct {
   bool active;
-  // identifier for concurrent beams
-  int beam_nb;
   /// Frame where current PUCCH pdu was sent
   uint32_t frame;
   /// Slot where current PUCCH pdu was sent
@@ -174,8 +170,6 @@ typedef struct {
 
 typedef struct {
   bool active;
-  // identifier for concurrent beams
-  int beam_nb;
   /// Frame where current SRS pdu was received
   uint32_t frame;
   /// Slot where current SRS pdu was received
@@ -187,24 +181,12 @@ typedef struct {
 } NR_gNB_SRS_t;
 
 typedef struct {
-  /// \brief Pointers (dynamic) to the received data in the frequency domain.
-  /// - first index: rx antenna [0..nb_antennas_rx[
-  /// - second index: ? [0..2*ofdm_symbol_size*frame_parms->symbols_per_tti[
-  c16_t ***rxdataF;
-  /// \brief holds the transmit data in the frequency domain.
-  /// For IFFT_FPGA this points to the same memory as PHY_vars->rx_vars[a].RX_DMA_BUFFER. //?
-  /// - first index: beam (for concurrent beams)
-  /// - second index: tx antenna [0..14[ where 14 is the total supported antenna ports.
-  /// - third index: sample [0..samples_per_frame_woCP]
-  c16_t ***txdataF;
-  /// \brief Anaglogue beam ID for each OFDM symbol (used when beamforming not done in RU)
-  /// - first index: beam index (for concurrent beams)
-  /// - second index: beam_id [0.. symbols_per_frame[
-  int **beam_id;
   int num_beams_period;
-  bool analog_bf;
-  int32_t *debugBuff;
-  int32_t debugBuff_sample_offset;
+  /// \brief Pointers (dynamic) to the received data in the frequency domain.
+  /// - first index: tx antenna [0..16) where 16 is the total supported antenna ports.
+  /// - second index: [0..4*ofdm_symbol_size*symbols_per_slot)
+  c16_t **rxdataF;
+  struct nr_grid *tx_grid_info;
 } NR_gNB_COMMON;
 
 typedef struct {
@@ -392,10 +374,6 @@ typedef struct PHY_VARS_gNB_s {
   /// counter to average prach energh over first 100 prach opportunities
   int prach_energy_counter;
 
-  int ap_N1;
-  int ap_N2;
-  int ap_XP;
-
   int pucch0_thres;
   int pusch_thres;
   int prach_thres;
@@ -403,8 +381,6 @@ typedef struct PHY_VARS_gNB_s {
   uint64_t bad_pucch;
   int num_ulprbbl;
   uint16_t ulprbbl [MAX_BWP_SIZE];
-
-  bool enable_analog_das;
 
   time_stats_t l1_tx_proc;
   time_stats_t l1_rx_proc;
