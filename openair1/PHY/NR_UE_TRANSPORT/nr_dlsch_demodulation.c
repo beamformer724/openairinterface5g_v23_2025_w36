@@ -317,9 +317,12 @@ static void nr_dlsch_extract_rbs(uint32_t rxdataF_sz,
   else
     validDmrsEst = get_next_dmrs_symbol_in_slot(dlDmrsSymbPos, 0, 14); // get first dmrs symbol index
 
-  for (int b = 0; b < freq_alloc->num_blocks; b++) {
-    int start_rb = freq_alloc->start[b] + startBWP;
-    int nb_rb = freq_alloc->end[b] - freq_alloc->start[b] + 1;
+  uint32_t *bitmap32 = (uint32_t *)freq_alloc->bitmap;
+  int pos = 0;
+  int block_start, block_end;
+  while (find_next_rb_block(bitmap32, 273, &pos, &block_start, &block_end)) {
+    int start_rb = block_start + startBWP;
+    int nb_rb = block_end - block_start + 1;
     const int start_re = (fp->first_carrier_offset + start_rb * NR_NB_SC_PER_RB) % fp->ofdm_symbol_size;
     for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
       c16_t *rxF_ext = rxdataF_ext[aarx];
@@ -1114,13 +1117,13 @@ int nr_rx_pdsch(PHY_VARS_NR_UE *ue,
       uint32_t csi_re_count = 0;
       uint32_t csi_res_even = csi_res_bitmap & 0xfff;
       uint32_t csi_res_odd = (csi_res_bitmap >> 16) & 0xfff;
-      int start = freq_alloc->start[0] + dlsch_config->BWPStart;
-      int end = freq_alloc->end[freq_alloc->num_blocks - 1] + 1;
+      uint32_t count_even = __builtin_popcount(csi_res_even);
+      uint32_t count_odd  = __builtin_popcount(csi_res_odd);
+      int start = freq_alloc->first_rb + dlsch_config->BWPStart;
+      int end = freq_alloc->last_rb + 1;
       for (int rb = start; rb < end; rb++) {
-        if ((freq_alloc->bitmap[rb / 8] >> (rb % 8)) & 0x01) {
-          uint32_t rb_csi_pattern = (rb % 2 == 0) ? csi_res_even : csi_res_odd;
-          csi_re_count += __builtin_popcount(rb_csi_pattern);
-        }
+        if ((freq_alloc->bitmap[rb / 8] >> (rb % 8)) & 0x01)
+          csi_re_count += (rb % 2 == 0) ? count_even : count_odd;
       }
       nb_re_pdsch = (nb_re_pdsch > csi_re_count) ? (nb_re_pdsch - csi_re_count) : 0;
       if (csi_re_count > 0) {
