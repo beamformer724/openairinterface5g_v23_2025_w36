@@ -1724,7 +1724,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
                                        NR_UE_info_t *UE,
                                        int harq_pid,
                                        const NR_ServingCellConfigCommon_t *scc,
-                                       const int tda,
+                                       int *tda,
                                        const NR_tda_info_t *tda_info)
 {
   const int CC_id = 0;
@@ -1742,7 +1742,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
   const uint32_t bwpSize = bwp_info.bwpSize;
   const uint32_t bwpStart = bwp_info.bwpStart;
   const uint8_t nrOfLayers = retInfo->nrOfLayers;
-  LOG_D(NR_MAC,"retInfo->time_domain_allocation = %d, tda = %d\n", retInfo->time_domain_allocation, tda);
+  LOG_D(NR_MAC,"retInfo->time_domain_allocation = %d, tda = %d\n", retInfo->time_domain_allocation, *tda);
 
   /* mark when retransmission will happen */
   int slots_frame = nrmac->frame_structure.numb_slots_frame;
@@ -1751,7 +1751,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
   new_sched.bwp_info = bwp_info;
   DevAssert(new_sched.ul_harq_pid == harq_pid);
 
-  bool reuse_old_tda = retInfo->time_domain_allocation == tda;
+  bool reuse_old_tda = (retInfo->tda_info.startSymbolIndex == tda_info->startSymbolIndex) && (retInfo->tda_info.nrOfSymbols <= tda_info->nrOfSymbols);
   if (reuse_old_tda && nrOfLayers == retInfo->nrOfLayers) {
     /* Check the resource is enough for retransmission */
     const uint16_t slbitmap = SL_to_bitmap(retInfo->tda_info.startSymbolIndex, retInfo->tda_info.nrOfSymbols);
@@ -1767,7 +1767,8 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
       return false;
     }
     new_sched.rbStart = rbStart;
-    LOG_D(NR_MAC, "Retransmission keeping TDA %d and TBS %d\n", tda, retInfo->tb_size);
+    *tda = retInfo->time_domain_allocation;
+    LOG_D(NR_MAC, "Retransmission keeping TDA %d and TBS %d\n", *tda, retInfo->tb_size);
   } else {
     NR_pusch_dmrs_t dmrs_info = get_ul_dmrs_params(scc, ul_bwp, tda_info, nrOfLayers);
     /* the retransmission will use a different time domain allocation, check
@@ -1805,7 +1806,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
     LOG_D(NR_MAC,
           "Retransmission with TDA %d->%d and TBS %d -> %d\n",
           retInfo->time_domain_allocation,
-          tda,
+          *tda,
           retInfo->tb_size,
           new_tbs);
     /* we can allocate it. Overwrite the time_domain_allocation, the number
@@ -1813,7 +1814,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
     new_sched.rbSize = new_rbSize;
     new_sched.rbStart = rbStart;
     new_sched.tb_size = new_tbs;
-    new_sched.time_domain_allocation = tda;
+    new_sched.time_domain_allocation = *tda;
     new_sched.tda_info = *tda_info;
     new_sched.dmrs_info = dmrs_info;
   }
@@ -1839,8 +1840,7 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
   fill_pdcch_vrb_map(nrmac, CC_id, &sched_ctrl->sched_pdcch, CCEIndex, sched_ctrl->aggregation_level, dci_beam_idx);
 
   // signal new allocation
-  DevAssert(new_sched.time_domain_allocation == tda);
-  post_process_ulsch(nrmac, pp_pusch, UE, &new_sched);
+  post_process_ulsch(nrmac, pp_pusch, UE, &new_sched, false);
   LOG_D(NR_MAC,
         "%4d.%2d Allocate UL retransmission RNTI %04x sched %4d.%2d (%d RBs)\n",
         frame,
@@ -1857,9 +1857,45 @@ static bool allocate_ul_retransmission(gNB_MAC_INST *nrmac,
   return true;
 }
 
+static bool verify_aperiodic_srs(gNB_MAC_INST *nrmac, int slot, NR_timer_t *aperiodic_srs, nr_dci_format_t dci_format)
+{
+  if (nrmac->radio_config.do_SRS != APERIODIC_SRS || dci_format == NR_UL_DCI_FORMAT_0_0)
+    return false;
+  const frame_structure_t *fs = &nrmac->frame_structure;
+  const int slot_period = slot % fs->numb_slots_period;
+  const tdd_bitmap_t *bm = &fs->period_cfg.tdd_slot_bitmap[slot_period];
+  // we schedule SRS only in full slots
+  if (bm->slot_type == TDD_NR_MIXED_SLOT)
+    return false;
+  // finally we check if the aperiodic SRS timer has expired
+  return nr_timer_expired(aperiodic_srs);
+}
+
+static NR_tda_info_t *get_new_tda_for_srs(gNB_MAC_INST *nrmac, const NR_tda_info_t *tda_info)
+{
+  // by current design, the next TDA would be the one for SRS with one less symbol
+  NR_tda_info_t *next = seq_arr_next(&nrmac->ul_tda, tda_info);
+  if (next == seq_arr_end(&nrmac->ul_tda))
+    return NULL;
+  AssertFatal(next->k2 == tda_info->k2,
+              "K2 in TDA information for SRS %ld doesn't match with current one %ld\n",
+              next->k2,
+              tda_info->k2);
+  AssertFatal(next->startSymbolIndex == tda_info->startSymbolIndex,
+              "startSymbolIndex in TDA information for SRS %d doesn't match with current one %d\n",
+              next->startSymbolIndex,
+              tda_info->startSymbolIndex);
+  AssertFatal(next->nrOfSymbols == tda_info->nrOfSymbols - 1,
+              "nrOfSymbols in TDA information for SRS %d should be 1 more than current one %d\n",
+              next->nrOfSymbols,
+              tda_info->nrOfSymbols);
+  return next;
+}
+
 typedef struct UEsched_s {
   float coef;
   bool sched_inactive;
+  bool sched_srs;
   NR_UE_info_t * UE;
   int selected_mcs;
 } UEsched_t;
@@ -1868,6 +1904,12 @@ static int comparator(const void *p, const void *q)
 {
   const UEsched_t *pp = p;
   const UEsched_t *qq = q;
+  if (pp->sched_srs && qq->sched_srs)
+    return qq->sched_inactive - pp->sched_inactive;
+  else if (pp->sched_srs)
+    return -1;
+  else if (qq->sched_srs)
+    return 1;
   if (pp->sched_inactive && qq->sched_inactive)
     return 0;
   else if (pp->sched_inactive)
@@ -1882,14 +1924,14 @@ static int comparator(const void *p, const void *q)
   return 0;
 }
 
-static int  pf_ul(gNB_MAC_INST *nrmac,
-                  post_process_pusch_t *pp_pusch,
-                  int tda,
-                  const NR_tda_info_t *tda_info,
-                  NR_UE_info_t *UE_list[],
-                  int max_num_ue,
-                  int num_beams,
-                  int n_rb_sched[num_beams])
+static int pf_ul(gNB_MAC_INST *nrmac,
+                 post_process_pusch_t *pp_pusch,
+                 int tda,
+                 const NR_tda_info_t *tda_info,
+                 NR_UE_info_t *UE_list[],
+                 int max_num_ue,
+                 int num_beams,
+                 int n_rb_sched[num_beams])
 {
   const int CC_id = 0;
   int frame = pp_pusch->frame;
@@ -1897,7 +1939,7 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
   NR_ServingCellConfigCommon_t *scc = nrmac->common_channels[CC_id].ServingCellConfigCommon;
   int slots_per_frame = nrmac->frame_structure.numb_slots_frame;
   DevAssert(tda_info->valid_tda);
-  const int k2 = tda_info->k2 + get_NTN_Koffset(scc);
+  int k2 = tda_info->k2 + get_NTN_Koffset(scc);
   const int sched_frame = (frame + (slot + k2) / slots_per_frame) % MAX_FRAME_NUMBER;
   const int sched_slot = (slot + k2) % slots_per_frame;
   DevAssert(is_ul_slot(sched_slot, &nrmac->frame_structure));
@@ -1965,7 +2007,7 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
                                           UE,
                                           ul_harq_pid,
                                           scc,
-                                          tda,
+                                          &tda,
                                           tda_info);
       if (!r) {
         LOG_D(NR_MAC, "[UE %04x][%4d.%2d] UL retransmission could not be allocated\n", UE->rnti, frame, slot);
@@ -1975,6 +2017,9 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
       }
       else
         LOG_D(NR_MAC,"%4d.%2d UL Retransmission UE RNTI %04x to be allocated, max_num_ue %d\n", frame, slot, UE->rnti,max_num_ue);
+
+      tda_info = seq_arr_at(&nrmac->ul_tda, tda);
+      k2 = tda_info->k2 + get_NTN_Koffset(scc);
 
       /* reduce max_num_ue once we are sure UE can be allocated, i.e., has CCE */
       remainUEs[beam.idx]--;
@@ -2038,7 +2083,8 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
                          >> 3;
     float coeff_ue = (float) tbs / UE->ul_thr_ue;
     bool sched_inactive = B == 0 && do_sched;
-    LOG_D(NR_MAC, "[UE %04x][%4d.%2d] b %d, ul_thr_ue %f, tbs %d, coeff_ue %f, sched_inactive %d\n",
+    bool sched_aperiodic_srs = verify_aperiodic_srs(nrmac, sched_slot, &sched_ctrl->aperiodic_srs_trigger, current_BWP->dci_format);
+    LOG_D(NR_MAC, "[UE %04x][%4d.%2d] b %d, ul_thr_ue %f, tbs %d, coeff_ue %f, sched_aperiodc_srs %d, sched_inactive %d\n",
           UE->rnti,
           frame,
           slot,
@@ -2046,16 +2092,20 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
           UE->ul_thr_ue,
           tbs,
           coeff_ue,
+          sched_aperiodic_srs,
           sched_inactive);
     UE_sched[numUE].coef = coeff_ue;
     UE_sched[numUE].sched_inactive = sched_inactive;
+    UE_sched[numUE].sched_srs = sched_aperiodic_srs;
     UE_sched[numUE].UE = UE;
     UE_sched[numUE].selected_mcs = selected_mcs;
     numUE++;
   }
 
   qsort(UE_sched, numUE, sizeof(UEsched_t), comparator);
-  UEsched_t *iterator=UE_sched;
+  UEsched_t *iterator = UE_sched;
+  int new_tda = tda;
+  NR_tda_info_t const *new_tda_info = tda_info;
 
   /* Loop UE_sched to find max coeff and allocate transmission */
   while (iterator->UE != NULL) {
@@ -2099,8 +2149,7 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
       LOG_D(NR_MAC, "[UE %04x][%4d.%2d] no free CCE for UL DCI\n", iterator->UE->rnti, frame, slot);
       iterator++;
       continue;
-    }
-    else
+    } else
       LOG_D(NR_MAC, "%4d.%2d free CCE for UL DCI UE %04x\n", frame, slot, iterator->UE->rnti);
 
     const int index = ul_buffer_index(sched_frame, sched_slot, slots_per_frame, nrmac->vrb_map_UL_size);
@@ -2109,7 +2158,7 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
     /* find maximum amount of RBs that we can schedule starting from first free RB */
     int rbStart = 0;
     int available_rb = 0;
-    const uint16_t slbitmap = SL_to_bitmap(tda_info->startSymbolIndex, tda_info->nrOfSymbols);
+    uint16_t slbitmap = SL_to_bitmap(new_tda_info->startSymbolIndex, new_tda_info->nrOfSymbols);
     bwp_info_t bi = get_pusch_bwp_start_size(iterator->UE);
     /* if it's for inactivity, min_grant_prb is enough, otherwise check what
      * would be the maximum */
@@ -2135,6 +2184,14 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
             available_rb,
             bi.bwpSize);
 
+    bool send_srs = false;
+    if (!scheduled_something && iterator->sched_srs) {
+      new_tda_info = get_new_tda_for_srs(nrmac, tda_info);
+      new_tda = tda + 1;
+      slbitmap = SL_to_bitmap(new_tda_info->startSymbolIndex, new_tda_info->nrOfSymbols);
+      send_srs = true;
+    }
+
     int nrOfLayers = get_ul_nrOfLayers(sched_ctrl, current_BWP->dci_format);
     NR_sched_pusch_t sched = {
       .frame = sched_frame,
@@ -2146,9 +2203,9 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
       .ul_harq_pid = -1, // new transmission
       .nrOfLayers = nrOfLayers,
       // tpmi in post-process
-      .time_domain_allocation = tda,
-      .tda_info = *tda_info,
-      .dmrs_info = get_ul_dmrs_params(scc, current_BWP, tda_info, nrOfLayers),
+      .time_domain_allocation = new_tda,
+      .tda_info = *new_tda_info,
+      .dmrs_info = get_ul_dmrs_params(scc, current_BWP, new_tda_info, nrOfLayers),
       .bwp_info = bi,
       // phr_txpower_calc below
     };
@@ -2209,7 +2266,7 @@ static int  pf_ul(gNB_MAC_INST *nrmac,
     fill_pdcch_vrb_map(nrmac, CC_id, &sched_ctrl->sched_pdcch, CCEIndex, sched_ctrl->aggregation_level, dci_beam.idx);
 
     /* save allocation to FAPI structures */
-    post_process_ulsch(nrmac, pp_pusch, iterator->UE, &sched);
+    post_process_ulsch(nrmac, pp_pusch, iterator->UE, &sched, send_srs);
 
     n_rb_sched[beam.idx] -= sched.rbSize;
     for (int rb = bi.bwpStart + sched.rbStart; rb < bi.bwpStart + sched.rbStart + sched.rbSize; rb++)
@@ -2328,7 +2385,11 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
   return pusch_pdu;
 }
 
-void post_process_ulsch(gNB_MAC_INST *nr_mac, post_process_pusch_t *pusch, NR_UE_info_t *UE, NR_sched_pusch_t *sched_pusch)
+void post_process_ulsch(gNB_MAC_INST *nr_mac,
+                        post_process_pusch_t *pusch,
+                        NR_UE_info_t *UE,
+                        NR_sched_pusch_t *sched_pusch,
+                        bool sched_srs)
 {
   frame_t frame = pusch->frame;
   slot_t slot = pusch->slot;
@@ -2529,10 +2590,14 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac, post_process_pusch_t *pusch, NR_UE
                      &uldci_payload,
                      current_BWP->dci_format,
                      TYPE_C_RNTI_,
+                     sched_srs,
                      ss,
                      coreset,
                      UE->pdsch_HARQ_ACK_Codebook,
                      nr_mac->cset0_bwp_size);
+
+  if (sched_srs)
+    nr_schedule_aperiodic_srs(nr_mac, UE, sched_pusch->frame, sched_pusch->slot, sched_pusch->tda_info.k2);
 }
 
 fsn_t fs_add_delta(const frame_structure_t *fs, uint32_t delta, fsn_t fsn)
