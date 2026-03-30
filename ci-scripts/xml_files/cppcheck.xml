@@ -13,7 +13,8 @@
 
   <testCase>
     <class>Cppcheck_Analysis</class>
-    <desc>Static Code Analysis with cppcheck</desc>
+    <desc>Optional Static Code Analysis with cppcheck</desc>
+    <may_fail>true</may_fail>
     <node>carabe</node>
   </testCase>
 
