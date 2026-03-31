@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 
 function die() { echo $@; exit 1; }
 [ $# -eq 3 ] || die "usage: $0 <path-to-dir> <namespace> <log-dir>"

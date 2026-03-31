@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 set -e
 sudo cpupower idle-set -D 0 > /dev/null
 sudo ethtool -G ens2f1 rx 8160

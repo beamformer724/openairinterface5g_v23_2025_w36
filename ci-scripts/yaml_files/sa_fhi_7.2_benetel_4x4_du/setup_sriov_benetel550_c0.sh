@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 set -e
 
 IF_NAME=ens2f1

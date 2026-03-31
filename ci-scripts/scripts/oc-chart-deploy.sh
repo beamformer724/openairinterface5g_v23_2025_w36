@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MIT
 
 export PS4='[\D{%Y-%m-%d %H:%M:%S}] '
 

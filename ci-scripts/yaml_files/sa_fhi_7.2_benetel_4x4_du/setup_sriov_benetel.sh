@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 set -x
 IF_NAME=ens2f1
 NUM_VFs=2

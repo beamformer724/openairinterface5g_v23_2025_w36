@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 services:
     oai-gnb-monolithic:
         image: ${REGISTRY-oaisoftwarealliance/}oai-gnb-fhi72-t2:${TAG:-develop}
