@@ -42,7 +42,7 @@ pipeline {
         }
       }
     }
-    stage('Cleanup workspace') {
+    stage('Prepare workspace') {
       steps {
         sh """
           git config user.email "jenkins@openairinterface.org"
@@ -52,41 +52,34 @@ pipeline {
         """
       }
     }
-    stage('Add source repo & fetch commit') {
+    stage('Add source repo & fetch branches') {
       steps {
         sh """
           git remote add source ${params.eNB_SourceRepo} || true
-          # Fetch ONLY the needed commit
-          git fetch source ${params.eNB_CommitID}
+          git fetch source ${params.eNB_Branch}
+          git fetch origin ${params.eNB_TargetBranch}
         """
       }
     }
-    stage('Create branch name') {
+    stage('Create temporary branch for CI') {
       steps {
         script {
           def shortCommit = params.eNB_CommitID.take(8)
           env.NEW_BRANCH = "${params.eNB_Branch}-${shortCommit}"
           echo "New branch: ${env.NEW_BRANCH}"
         }
-      }
-    }
-    stage('Create branch from target') {
-      steps {
         sh """
-          # Ensure we are on target branch from SCM checkout
-          git checkout ${params.eNB_TargetBranch}
-          git reset --hard origin/${params.eNB_TargetBranch}
-          # Create new branch
-          git checkout -B ${env.NEW_BRANCH}
+          # Checkout source commit
+          git checkout -B ${env.NEW_BRANCH} ${params.eNB_CommitID}
         """
       }
     }
-    stage('Merge specific commit') {
+    stage('Merge target into source') {
       steps {
         sh """
-          # Try merge
-          if ! git merge --ff ${params.eNB_CommitID} \
-            -m "Merge ${params.eNB_Branch}@${params.eNB_CommitID} into ${params.eNB_TargetBranch}"; then
+          echo "Merging target branch ${params.eNB_TargetBranch} into source branch ${env.NEW_BRANCH}"
+          if ! git merge --ff origin/${params.eNB_TargetBranch} \
+            -m "Merge ${params.eNB_TargetBranch} into ${params.eNB_Branch} for CI"; then
             echo "Merge conflicts detected. Aborting."
             git merge --abort || true
             exit 1
@@ -94,16 +87,15 @@ pipeline {
         """
       }
     }
-    stage('Push to internal git repository (asterix)') {
+    stage('Push merged branch to internal repository') {
       steps {
         sh """
           git remote add internal-repo git@asterix:/home/git/openairinterface5g.git || true
-          # Check if branch already exists on remote
           if git ls-remote --heads internal-repo ${env.NEW_BRANCH} | grep -q ${env.NEW_BRANCH}; then
             echo "Branch ${env.NEW_BRANCH} already exists on internal repo. Skipping push."
             exit 0
           fi
-          echo "Branch ${env.NEW_BRANCH} doesn't exist on internal repo. Push."
+          echo "Pushing ${env.NEW_BRANCH} to internal repo"
           git push internal-repo ${env.NEW_BRANCH}
         """
       }
