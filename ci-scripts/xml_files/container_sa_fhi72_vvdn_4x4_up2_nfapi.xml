@@ -149,6 +149,9 @@
     <yaml_path>ci-scripts/yaml_files/sa_fhi_7.2_vvdn_4x4_nfapi</yaml_path>
     <services>oai-du-low oai-du-high</services>
     <node>stonechat</node>
+    <analysis>
+      <services>oai-gnb=EndsWithBye</services>
+    </analysis>
   </testCase>
 
   <testCase>

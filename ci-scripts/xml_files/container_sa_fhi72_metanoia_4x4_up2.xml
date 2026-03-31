@@ -144,6 +144,9 @@
     <desc>Undeploy DU</desc>
     <yaml_path>ci-scripts/yaml_files/sa_fhi_7.2_metanoia_4x4_gnb</yaml_path>
     <node>stonechat</node>
+    <analysis>
+      <services>oai-gnb=EndsWithBye</services>
+    </analysis>
   </testCase>
 
   <testCase>
