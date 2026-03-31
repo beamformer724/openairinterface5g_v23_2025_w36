@@ -149,7 +149,7 @@ TEST(nr_frame_params, test_mu_0)
 
 int main(int argc, char **argv)
 {
-  uniqCfg = load_configmodule(argc, argv, CONFIG_ENABLECMDLINEONLY);
+  load_configmodule(argc, argv, CONFIG_ENABLECMDLINEONLY);
   logInit();
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
